@@ -6,8 +6,9 @@ LICENSE and COPYRIGHT).
 
 ## Before you start
 
-- Contributions need the Contributor License Agreement (CLA.md). Add the
-  line from its "How to sign" section to your first pull request. It lets the
+- Contributions need the Contributor License Agreement (CLA.md). On your
+  first pull request the CLA Assistant bot asks you to sign it with your
+  GitHub account. It lets the
   project keep paid official builds and commercial licences going, which pay
   for the work.
 - For anything larger than a fix, open an issue first so we can agree on the

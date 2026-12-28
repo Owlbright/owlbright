@@ -55,8 +55,7 @@ Contribution.
 
 ## How to sign
 
-Add this line to your first pull request description:
-
-> I have read the Owlbright Contributor License Agreement (CLA.md, version 1.0) and I agree to it for this and all my future contributions.
-
-If you contribute for a company, say so and name the company.
+When you open your first pull request, the CLA Assistant bot comments with a
+link. Sign in with GitHub and accept the agreement; it records your signature
+and covers your future pull requests. If you contribute for a company, say so
+in the pull request and name the company.
