@@ -49,7 +49,11 @@ export default function PilotModal({ settings, onSave, onClose }: Props) {
   }, [onClose]);
 
   useEffect(() => setCfg(settings.pilot), [settings.pilot]);
-  useEffect(() => logEnd.current?.scrollIntoView({ block: "end" }), [st.log.length]);
+  useEffect(() => {
+    // Braces matter: newer WebKit and Chrome return a promise from scrollIntoView,
+    // and React would treat it as the cleanup function and crash.
+    logEnd.current?.scrollIntoView({ block: "end" });
+  }, [st.log.length]);
 
   const save = async (next: PilotConfig, commit = true) => {
     setCfg(next);

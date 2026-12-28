@@ -88,6 +88,52 @@ function mockStats(chars: number): Stats {
   const tokens = Math.round(chars / 3.5);
   return { ttftMs: 820, completionTokens: tokens, promptTokens: 1840 + tokens, tokensPerSec: 38.4, estimated: false };
 }
+
+// ?demo in the URL fills the sidebar with sample chats and shows Pilot as set
+// up, for screenshots of the interface.
+const demo = typeof location !== "undefined" && new URLSearchParams(location.search).has("demo");
+if (demo) {
+  pilotState = { ...pilotState, screen: true };
+  const now = Date.now();
+  const day = 86_400_000;
+  const answer = `Here's a plan for a relaxed weekend in Lisbon.
+
+**Saturday**
+- Morning: walk up through **Alfama** to the Miradouro de Santa Luzia before it gets busy.
+- Lunch: grilled sardines near the Feira da Ladra market (Tuesdays and Saturdays).
+- Afternoon: tram 28 to **Estrela**, then the Basilica and the garden across the road.
+- Evening: dinner in **Bairro Alto**, then a fado house in Alfama.
+
+**Sunday**
+- Morning: train from Cais do Sodré to **Belém** (about 10 minutes) for the tower and pastéis de Belém.
+- Afternoon: the MAAT riverside walk back toward the city.
+
+| | Saturday | Sunday |
+|---|---|---|
+| Walking | about 9 km | about 6 km |
+| Transport | tram 28 | train, then walk |
+
+Want me to turn this into a note, or put the fado booking on your calendar?`;
+  const chats: Array<[string, string, number]> = [
+    ["c-lisbon", "Weekend in Lisbon", now - 600_000],
+    ["c-budget", "Household budget 2027", now - 3 * 3600_000],
+    ["c-review", "Review my cover letter", now - day],
+    ["c-go", "Go: retry with backoff", now - 2 * day],
+    ["c-garden", "Spring vegetable garden plan", now - 4 * day],
+    ["c-recipe", "Weeknight dinners for four", now - 6 * day],
+  ];
+  for (const [id, title, at] of chats) {
+    const isMain = id === "c-lisbon";
+    convs.set(id, {
+      id, title, endpointId: "lmstudio", model: "qwen3.8-27b", createdAt: at, updatedAt: at,
+      messages: [
+        { id: id + "-u", role: "user", content: isMain ? "Plan a relaxed weekend in Lisbon for two. We like walking, food and music." : title, createdAt: at },
+        { id: id + "-a", role: "assistant", content: isMain ? answer : "Sure, here's a start.", parentId: id + "-u", model: "qwen3.8-27b", createdAt: at + 1, stats: isMain ? { ...mockStats(answer.length), tokensPerSec: 41.2, ttftMs: 610 } : undefined },
+      ],
+      leafId: id + "-a",
+    } as Conversation);
+  }
+}
 let status: ServerStatus = { state: "starting", message: "Loading the model (mock).", pid: 4242, port: 8585, logPath: "", since: Date.now() / 1000 };
 setTimeout(() => {
   status = { ...status, state: "ready", message: "Running on port 8585 (mock)." };
