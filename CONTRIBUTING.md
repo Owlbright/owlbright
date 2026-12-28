@@ -49,3 +49,5 @@ call needs an entry there. `CLAUDE.md` describes how the code fits together.
   use. Add new ones to docs/LICENSES.md.
 - Never commit personal data, API keys or machine-specific paths. Put private
   notes for your own machine in `CLAUDE.local.md` (ignored by git).
+
+<!-- CLA check -->
