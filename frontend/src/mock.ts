@@ -36,7 +36,7 @@ let settings: Settings = {
     { id: "p2", name: "review-code", title: "Review code", body: "Review this code. List bugs first, then risky patterns, then style issues:\n\n" },
     { id: "p3", name: "explain", title: "Explain simply", body: "Explain this in plain language:\n\n" },
   ],
-  api: { enabled: false, port: 8686, token: "owl_3f9c2a7be41d08f6a5c93e2d7b1f40aa6e8c9d12b3a4f5e6", mcpEnabled: true, allowTools: false },
+  api: { enabled: false, port: 8686, token: "owl_example_token_for_the_browser_mock", mcpEnabled: true, allowTools: false },
   systemPrompt: "",
   temperature: 0,
   modelParams: {},

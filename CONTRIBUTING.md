@@ -13,8 +13,8 @@ LICENSE and COPYRIGHT).
   for the work.
 - For anything larger than a fix, open an issue first so we can agree on the
   approach.
-- Security problems: don't open a public issue. Email the maintainer and give
-  time for a fix first.
+- Security problems: don't open a public issue. Report them privately as
+  described in SECURITY.md.
 
 ## Building
 
