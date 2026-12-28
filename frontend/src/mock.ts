@@ -91,12 +91,7 @@ function mockStats(chars: number): Stats {
 
 // ?demo in the URL fills the sidebar with sample chats and shows Pilot as set
 // up, for screenshots of the interface.
-const demo = typeof location !== "undefined" && new URLSearchParams(location.search).has("demo");
-if (demo) {
-  pilotState = { ...pilotState, screen: true };
-  const now = Date.now();
-  const day = 86_400_000;
-  const answer = `Here's a plan for a relaxed weekend in Lisbon.
+const demoAnswer = `Here's a plan for a relaxed weekend in Lisbon.
 
 **Saturday**
 - Morning: walk up through **Alfama** to the Miradouro de Santa Luzia before it gets busy.
@@ -114,6 +109,12 @@ if (demo) {
 | Transport | tram 28 | train, then walk |
 
 Want me to turn this into a note, or put the fado booking on your calendar?`;
+const demo = typeof location !== "undefined" && new URLSearchParams(location.search).has("demo");
+if (demo) {
+  settings = { ...settings, setupDone: true, activeEndpoint: "lmstudio", activeModel: "qwen3.8-27b" };
+  pilotState = { ...pilotState, screen: true };
+  const now = Date.now();
+  const day = 86_400_000;
   const chats: Array<[string, string, number]> = [
     ["c-lisbon", "Weekend in Lisbon", now - 600_000],
     ["c-budget", "Household budget 2027", now - 3 * 3600_000],
@@ -128,7 +129,7 @@ Want me to turn this into a note, or put the fado booking on your calendar?`;
       id, title, endpointId: "lmstudio", model: "qwen3.8-27b", createdAt: at, updatedAt: at,
       messages: [
         { id: id + "-u", role: "user", content: isMain ? "Plan a relaxed weekend in Lisbon for two. We like walking, food and music." : title, createdAt: at },
-        { id: id + "-a", role: "assistant", content: isMain ? answer : "Sure, here's a start.", parentId: id + "-u", model: "qwen3.8-27b", createdAt: at + 1, stats: isMain ? { ...mockStats(answer.length), tokensPerSec: 41.2, ttftMs: 610 } : undefined },
+        { id: id + "-a", role: "assistant", content: isMain ? demoAnswer : "Sure, here's a start.", parentId: id + "-u", model: "qwen3.8-27b", createdAt: at + 1, stats: isMain ? { ...mockStats(demoAnswer.length), tokensPerSec: 41.2, ttftMs: 610 } : undefined },
       ],
       leafId: id + "-a",
     } as Conversation);
@@ -297,7 +298,7 @@ export async function mockBackend(method: string, args: unknown[]): Promise<unkn
           pilotState = { ...pilotState, log: [...pilotState.log, { ...ev, time: Date.now() }] };
           if (ev.kind === "ask") pilotState = { ...pilotState, waiting: "approve", prompt: ev.text };
           mockEvents.emit("pilot:state", structuredClone(pilotState));
-        }, 400 * (i + 1)),
+        }, (demo ? 1300 : 400) * (i + 1)),
       );
       return;
     }
@@ -389,6 +390,10 @@ export async function mockBackend(method: string, args: unknown[]): Promise<unkn
     case "StartChat": {
       const r = args[0] as ChatRequest;
       const lastUser = r.messages[r.messages.length - 1]?.content ?? "";
+      if (demo && r.endpointId !== "ds4") {
+        streamText(r.streamId, demoAnswer, () => mockEvents.emit("chat:done", { streamId: r.streamId, finishReason: "stop", model: r.model || "qwen3.8-27b", stats: { ...mockStats(demoAnswer.length), tokensPerSec: 41.2, ttftMs: 610 } }), 30);
+        return;
+      }
       if (r.endpointId !== "ds4") {
         const reply = `**${r.model || r.endpointId}** here. A different take: keep it short, test it on one real task, and compare the answers side by side.`;
         streamText(r.streamId, reply, () => mockEvents.emit("chat:done", { streamId: r.streamId, finishReason: "stop", model: r.model || r.endpointId, stats: { ...mockStats(reply.length), tokensPerSec: 92.7, ttftMs: 240 } }), 18);
