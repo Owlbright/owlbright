@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>io.owlbright.pilot</string>
+	<key>CFBundleName</key>
+	<string>Owlbright Pilot</string>
+	<key>CFBundleDisplayName</key>
+	<string>Owlbright Pilot</string>
+	<key>CFBundleExecutable</key>
+	<string>Owlbright Pilot</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleIconFile</key>
+	<string>iconfile</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>__VERSION__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Owlbright listens when you open the Pilot bar, so you can tell it what to do.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Pilot uses Mail, Notes and Reminders directly when you ask it to draft an email, write a note or add a reminder. It never sends anything without asking.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Owlbright turns what you say to Pilot into text, on this Mac.</string>
+</dict>
+</plist>

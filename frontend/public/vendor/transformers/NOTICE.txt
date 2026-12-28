@@ -1,0 +1,3 @@
+transformers.min.js: Transformers.js by Hugging Face, Apache License 2.0 (see LICENSE-transformers.txt).
+ort-wasm-simd-threaded.asyncify.*: ONNX Runtime Web by Microsoft, MIT License.
+Copied unchanged from the npm packages @huggingface/transformers 4.3.2 and onnxruntime-web.

@@ -1,0 +1,162 @@
+import { useEffect, useState } from "react";
+import { isCloud, type PilotConfig, type Settings } from "../types";
+import { api } from "../api";
+
+interface Props {
+  settings: Settings;
+  cfg: PilotConfig;
+  // commit saves right away (Pilot panel) or stages the change (Settings).
+  onChange: (cfg: PilotConfig, commit: boolean) => void;
+}
+
+// Pilot's options, shared by the Pilot panel and Settings > Pilot & privacy.
+export default function PilotSettings({ settings, cfg, onChange }: Props) {
+  const [models, setModels] = useState<string[]>([]);
+  const [newApp, setNewApp] = useState("");
+  const epId = cfg.endpointId || settings.activeEndpoint;
+  useEffect(() => {
+    api.listModels(epId).then(setModels).catch(() => setModels([]));
+  }, [epId]);
+  const set = (patch: Partial<PilotConfig>, commit = true) => onChange({ ...cfg, ...patch }, commit);
+  const never = cfg.neverApps ?? [];
+  const addApp = () => {
+    const n = newApp.trim();
+    if (n && !never.some((x) => x.toLowerCase() === n.toLowerCase())) set({ neverApps: [...never, n] });
+    setNewApp("");
+  };
+
+  return (
+    <div className="pilot-settings">
+      <label className="check">
+        <input type="checkbox" checked={cfg.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Turn on Pilot
+      </label>
+
+      <div className="field-label">Model</div>
+      <div className="row">
+        <label className="grow">
+          Engine
+          <select value={cfg.endpointId} onChange={(e) => set({ endpointId: e.target.value, model: "" })}>
+            <option value="">Same as the chat</option>
+            {settings.endpoints.map((ep) => (
+              <option key={ep.id} value={ep.id}>
+                {ep.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {cfg.endpointId && (
+          <label className="grow">
+            Model
+            <input list="pilot-models" value={cfg.model} onChange={(e) => set({ model: e.target.value }, false)} onBlur={() => set({})} placeholder="Pick the best one for me" />
+            <datalist id="pilot-models">
+              {models.map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+          </label>
+        )}
+      </div>
+      {(() => {
+        const ep = settings.endpoints.find((e) => e.id === epId);
+        return ep && isCloud(ep) ? (
+          <p className="muted small">
+            {ep.name} runs in the cloud: what Pilot sees on your screen, including screenshots, is sent to {ep.kind === "anthropic" ? "Anthropic" : "OpenAI"} and billed to your API
+            account.
+          </p>
+        ) : null;
+      })()}
+      <p className="muted small">
+        Pilot needs a model that can see images. With LM Studio and no model chosen, it picks your best vision model. DeepSeek V4 Flash (ds4) is text only, so
+        set Screenshots to Never with it.
+      </p>
+      <label>
+        Quick steps model
+        <select
+          value={cfg.fastModel === "" || cfg.fastModel === "off" ? "off" : cfg.fastModel === "auto" ? "auto" : "custom"}
+          onChange={(e) => set({ fastModel: e.target.value === "custom" ? models.find((m) => m !== cfg.model) ?? "" : e.target.value })}
+        >
+          <option value="auto">Automatic (recommended)</option>
+          <option value="off">Off: always use the main model</option>
+          <option value="custom">Choose…</option>
+        </select>
+        <span className="muted small">A small model handles routine steps fast; the main model takes over after a mistake.</span>
+      </label>
+      {cfg.fastModel !== "" && cfg.fastModel !== "off" && cfg.fastModel !== "auto" && (
+        <label>
+          Quick steps model name
+          <input list="pilot-models" value={cfg.fastModel} onChange={(e) => set({ fastModel: e.target.value }, false)} onBlur={() => set({})} />
+        </label>
+      )}
+
+      <div className="field-label">Voice and feedback</div>
+      <label className="check">
+        <input type="checkbox" checked={cfg.handsFree} onChange={(e) => set({ handsFree: e.target.checked })} /> Listen as soon as the bar opens (⌥Space)
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={!!cfg.readAloud} onChange={(e) => set({ readAloud: e.target.checked })} /> Read the result aloud (always on for spoken tasks)
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={cfg.showMarker} onChange={(e) => set({ showMarker: e.target.checked })} /> Show where Pilot is about to click
+      </label>
+
+      <div className="field-label">Safety</div>
+      <label>
+        Ask before
+        <select value={cfg.askBefore} onChange={(e) => set({ askBefore: e.target.value as PilotConfig["askBefore"] })}>
+          <option value="risky">Risky steps: send, delete, buy, post…</option>
+          <option value="every">Every step</option>
+        </select>
+      </label>
+      <p className="muted small">
+        Pilot never types passwords. In Mail, messaging apps and banking or payment pages it asks before every click and keystroke. Press Esc or say “stop” at any time.
+      </p>
+      <div>
+        <div className="field-label">Apps Pilot never touches</div>
+        <div className="chips">
+          {never.map((n) => (
+            <span className="chip" key={n}>
+              {n}
+              <button aria-label={`Remove ${n}`} onClick={() => set({ neverApps: never.filter((x) => x !== n) })}>
+                ×
+              </button>
+            </span>
+          ))}
+          {never.length === 0 && <span className="muted small">None. Pilot can use any app.</span>}
+        </div>
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            addApp();
+          }}
+        >
+          <input className="grow" value={newApp} onChange={(e) => setNewApp(e.target.value)} placeholder="App name, e.g. Banking" />
+          <button className="secondary" type="submit" disabled={!newApp.trim()}>
+            Add
+          </button>
+        </form>
+        <span className="muted small">Pilot won't click or type in these apps, even when you ask. Password managers are listed by default.</span>
+      </div>
+
+      <div className="field-label">Speed and limits</div>
+      <div className="row">
+        <label className="grow">
+          Screenshots
+          <select value={cfg.screenshots} onChange={(e) => set({ screenshots: e.target.value as PilotConfig["screenshots"] })}>
+            <option value="auto">When needed (recommended)</option>
+            <option value="always">Every step (slower)</option>
+            <option value="never">Never (element list only)</option>
+          </select>
+        </label>
+        <label style={{ width: 150 }}>
+          Check in after
+          <input type="number" min={20} max={500} value={cfg.maxSteps} onChange={(e) => set({ maxSteps: Number(e.target.value) || 200 }, false)} onBlur={() => set({})} />
+        </label>
+      </div>
+      <span className="muted small">Pilot asks before going past this many steps, and hands back control when it seems stuck.</span>
+      <label className="check">
+        <input type="checkbox" checked={cfg.thinking === "on"} onChange={(e) => set({ thinking: e.target.checked ? "on" : "off" })} /> Let the model think before each step (slower)
+      </label>
+    </div>
+  );
+}

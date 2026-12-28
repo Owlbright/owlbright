@@ -1,0 +1,12 @@
+build/bin/
+frontend/node_modules/
+frontend/dist/
+frontend/wailsjs/
+*.log
+# Local and private files
+/owlbright
+build/.signed-with
+.claude/
+CLAUDE.local.md
+.DS_Store
+frontend/package.json.md5

@@ -1,0 +1,409 @@
+import { useEffect, useState } from "react";
+import { isCloud, type Endpoint, type MCPServerStatus, type Settings, type Theme } from "../types";
+import { applyTheme, restoreTheme } from "../theme";
+import { api, errText, newId } from "../api";
+import MCPSettings from "./MCPSettings";
+import SearchSettings from "./SearchSettings";
+import MediaSettings from "./MediaSettings";
+import { DataSettings, IntegrationSettings, PromptSettings } from "./ExtraSettings";
+import { PhoneSettings, ScheduleSettings, VoiceSettings } from "./MoreSettings";
+import PilotSettings from "./PilotSettings";
+
+export type Tab = "general" | "endpoints" | "pilot" | "tools" | "prompts" | "voice" | "schedules" | "phone" | "integrations" | "server" | "data";
+const MAIN_TABS: Tab[] = ["general", "endpoints", "pilot", "tools", "voice", "phone", "data"];
+export const ADVANCED_TABS: Tab[] = ["prompts", "schedules", "integrations", "server"];
+
+interface Props {
+  settings: Settings;
+  statuses: MCPServerStatus[];
+  initialTab?: Tab;
+  onClose: () => void;
+  onSaved: (s: Settings) => void;
+  onImported: (msg: string) => void;
+}
+
+const TAB_LABEL: Record<Tab, string> = {
+  general: "General",
+  endpoints: "Models",
+  pilot: "Pilot & privacy",
+  tools: "Tools",
+  prompts: "Prompts",
+  voice: "Voice",
+  schedules: "Schedules",
+  phone: "Phone",
+  integrations: "Other apps",
+  server: "ds4 server",
+  data: "Data",
+};
+
+export const SHORTCUTS: [string, string][] = [
+  ["⌘N", "New chat"],
+  ["⌘K", "Search chats and commands"],
+  ["⌘⇧Space", "Quick ask"],
+  ["⌘,", "Settings"],
+  ["⌘B", "Show or hide the sidebar"],
+  ["⌘⇧C", "Copy the last answer"],
+  ["⌘E", "Export this chat as Markdown"],
+  ["Esc", "Stop the reply"],
+  ["/", "Insert a saved prompt (at the start of a message)"],
+];
+
+export default function SettingsModal({ settings, statuses, initialTab, onClose, onSaved, onImported }: Props) {
+  const [s, setS] = useState<Settings>(structuredClone(settings));
+  const [tab, setTab] = useState<Tab>(initialTab ?? "general");
+  const [err, setErr] = useState("");
+  const [dataDir, setDataDir] = useState("");
+  const [edition, setEdition] = useState({ video: true, duckDuckGo: true });
+  useEffect(() => {
+    api.edition().then(setEdition).catch(() => {});
+  }, []);
+  const [finding, setFinding] = useState(false);
+  const [findMsg, setFindMsg] = useState("");
+
+  useEffect(() => () => restoreTheme(), []);
+  useEffect(() => {
+    api.dataDir().then(setDataDir).catch(() => {});
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [onClose]);
+
+  const setEp = (i: number, patch: Partial<Endpoint>) =>
+    setS({ ...s, endpoints: s.endpoints.map((e, j) => (j === i ? { ...e, ...patch } : e)) });
+
+  const save = async (close = true) => {
+    setErr("");
+    for (const e of s.endpoints) {
+      if (!e.name.trim() || !/^https?:\/\//.test(e.baseUrl.trim())) {
+        setErr(`Each endpoint needs a name and a base URL starting with http:// or https:// (check "${e.name || "unnamed"}").`);
+        setTab("endpoints");
+        return;
+      }
+    }
+    try {
+      const saved = await api.saveSettings(s);
+      onSaved(saved);
+      if (close) onClose();
+      else setS(structuredClone(saved));
+    } catch (e) {
+      setErr(errText(e));
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onMouseDown={onClose}>
+      <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2>Settings</h2>
+          <button className="icon-btn" onClick={onClose}>×</button>
+        </div>
+        <div className="tabs">
+          {MAIN_TABS.map((t) => (
+            <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
+              {TAB_LABEL[t]}
+            </button>
+          ))}
+          {(s.showAdvanced || ADVANCED_TABS.includes(tab)) && (
+            <>
+              <span className="tabs-sep" aria-hidden />
+              {ADVANCED_TABS.map((t) => (
+                <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
+                  {TAB_LABEL[t]}
+                </button>
+              ))}
+            </>
+          )}
+        </div>
+        <div className="modal-body">
+          {tab === "general" && (
+            <>
+              <div>
+                <div className="field-label">Appearance</div>
+                <div className="segmented" role="radiogroup" aria-label="Appearance">
+                  {([["dark", "Dark"], ["light", "Light"], ["auto", "Match macOS"]] as [Theme, string][]).map(([v, label]) => (
+                    <button
+                      key={v}
+                      role="radio"
+                      aria-checked={(s.theme ?? "dark") === v}
+                      className={(s.theme ?? "dark") === v ? "on" : ""}
+                      onClick={() => { setS({ ...s, theme: v }); applyTheme(v); }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="check">
+                <input type="checkbox" checked={!!s.openAtLogin} onChange={(e) => setS({ ...s, openAtLogin: e.target.checked })} /> Open Owlbright when I log in, so ⌥Space works right away
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={!!s.showAdvanced} onChange={(e) => setS({ ...s, showAdvanced: e.target.checked })} /> Show advanced features
+                <span className="muted small">&nbsp;(model tests, schedules, saved prompts, other apps, ds4 server)</span>
+              </label>
+              <label>
+                System prompt
+                <textarea
+                  rows={6}
+                  value={s.systemPrompt}
+                  placeholder="Optional instructions sent at the start of every chat"
+                  onChange={(e) => setS({ ...s, systemPrompt: e.target.value })}
+                />
+              </label>
+              <label>
+                Temperature
+                <div className="row">
+                  <input
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={0.05}
+                    value={s.temperature}
+                    onChange={(e) => setS({ ...s, temperature: Number(e.target.value) })}
+                  />
+                  <span className="mono">{s.temperature === 0 ? "server default" : s.temperature.toFixed(2)}</span>
+                </div>
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={s.autoTitle} onChange={(e) => setS({ ...s, autoTitle: e.target.checked })} /> Let the model name new chats after its first answer
+              </label>
+              {dataDir && <p className="muted small">Chats and settings are saved in <span className="mono">{dataDir}</span></p>}
+              <div>
+                <div className="field-label">Keyboard shortcuts</div>
+                <table className="shortcuts">
+                  <tbody>
+                    {SHORTCUTS.map(([k, v]) => (
+                      <tr key={k}><td><kbd>{k}</kbd></td><td>{v}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {tab === "endpoints" && (
+            <>
+              <p className="muted small">The apps that run models on this Mac (LM Studio, Ollama, ds4), any server with an OpenAI-style API such as llama.cpp or vLLM, or Claude and OpenAI in the cloud with your own API key.</p>
+              {s.endpoints.map((e, i) => (
+                <div className="ep-card" key={e.id}>
+                  <div className="row">
+                    <input className="grow" value={e.name} placeholder="Name" onChange={(ev) => setEp(i, { name: ev.target.value })} />
+                    {e.managed ? (
+                      <span className="badge">Started by the app</span>
+                    ) : (
+                      <button className="link danger" onClick={() => setS({ ...s, endpoints: s.endpoints.filter((_, j) => j !== i) })}>
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <label>
+                    Base URL
+                    <input
+                      className="mono"
+                      value={e.baseUrl}
+                      disabled={e.managed}
+                      onChange={(ev) => setEp(i, { baseUrl: ev.target.value })}
+                    />
+                    {e.managed && <span className="muted small">Follows the port on the ds4 server tab.</span>}
+                  </label>
+                  <div className="row">
+                    <label className="grow">
+                      API key
+                      <input
+                        type="password"
+                        value={e.apiKey}
+                        placeholder={e.kind === "anthropic" ? "Your Anthropic API key" : isCloud(e) ? "Your OpenAI API key" : "Not needed for local servers"}
+                        onChange={(ev) => setEp(i, { apiKey: ev.target.value })}
+                      />
+                    </label>
+                    <label className="grow">
+                      Default model
+                      <input className="mono" value={e.model} placeholder={isCloud(e) ? "Pick one from the model menu" : "Let the server choose"} onChange={(ev) => setEp(i, { model: ev.target.value })} />
+                    </label>
+                    <label style={{ width: 150 }}>
+                      Context window
+                      <input type="number" step={1024} disabled={e.managed} value={e.managed ? s.server.ctx : e.contextTokens} onChange={(ev) => setEp(i, { contextTokens: Number(ev.target.value) })} />
+                    </label>
+                  </div>
+                  {!e.managed && (
+                    <div className="row">
+                      <label style={{ width: 200 }}>
+                        Server type
+                        <select value={e.kind} onChange={(ev) => setEp(i, { kind: ev.target.value as Endpoint["kind"] })}>
+                          <option value="lmstudio">LM Studio</option>
+                          <option value="ollama">Ollama</option>
+                          <option value="anthropic">Claude (Anthropic)</option>
+                          <option value="openai">OpenAI, or other OpenAI-style server</option>
+                        </select>
+                      </label>
+                      {(e.kind === "lmstudio" || e.kind === "ollama") && (
+                        <label className="check grow" style={{ alignSelf: "flex-end" }}>
+                          <input type="checkbox" checked={e.autoStart} onChange={(ev) => setEp(i, { autoStart: ev.target.checked })} /> Start {e.kind === "lmstudio" ? "LM Studio's server" : "Ollama"} automatically when needed
+                        </label>
+                      )}
+                    </div>
+                  )}
+                  {isCloud(e) && (
+                    <p className="muted small">
+                      Runs in the cloud. What you send, including Pilot's screenshots when Pilot uses it, goes to {e.kind === "anthropic" ? "Anthropic" : "OpenAI"} and is billed to your
+                      API account. The key is kept in your Mac's Keychain, not in Owlbright's settings file.
+                    </p>
+                  )}
+                </div>
+              ))}
+              <button
+                className="secondary"
+                onClick={() =>
+                  setS({
+                    ...s,
+                    endpoints: [...s.endpoints, { id: newId().replace(/[^\w-]/g, ""), name: "New endpoint", baseUrl: "http://127.0.0.1:8080/v1", apiKey: "", model: "", managed: false, contextTokens: 32768, kind: "openai", autoStart: false }],
+                  })
+                }
+              >
+                Add endpoint
+              </button>
+              <button
+                className="secondary"
+                disabled={s.endpoints.some((e) => e.kind === "anthropic")}
+                onClick={() =>
+                  setS({
+                    ...s,
+                    endpoints: [...s.endpoints, { id: "claude-" + newId().replace(/[^\w-]/g, "").slice(-6), name: "Claude", baseUrl: "https://api.anthropic.com", apiKey: "", model: "claude-opus-5-6", managed: false, contextTokens: 200000, kind: "anthropic", autoStart: false }],
+                  })
+                }
+              >
+                Add Claude
+              </button>
+              <button
+                className="secondary"
+                disabled={s.endpoints.some((e) => isCloud(e) && e.kind === "openai")}
+                onClick={() =>
+                  setS({
+                    ...s,
+                    endpoints: [...s.endpoints, { id: "openai-" + newId().replace(/[^\w-]/g, "").slice(-6), name: "OpenAI", baseUrl: "https://api.openai.com/v1", apiKey: "", model: "", managed: false, contextTokens: 200000, kind: "openai", autoStart: false }],
+                  })
+                }
+              >
+                Add OpenAI
+              </button>
+            </>
+          )}
+
+          {tab === "pilot" && (
+            <>
+              <div className="privacy-note">
+                <strong>What stays on this Mac</strong>
+                <span className="muted small">
+                  Chats, settings and Pilot history are saved encrypted in {dataDir || "the app's data folder"}. With a model on this Mac, nothing you type or see on
+                  screen leaves it. Pilot warns you when its model runs on another computer.
+                </span>
+              </div>
+              <PilotSettings settings={settings} cfg={s.pilot} onChange={(pilot) => setS({ ...s, pilot })} />
+            </>
+          )}
+
+          {tab === "tools" && (
+            <SearchSettings
+              braveKey={s.search?.braveKey ?? ""}
+              ddg={edition.duckDuckGo}
+              onChange={(braveKey) => setS({ ...s, search: { ...s.search, braveKey } })}
+            />
+          )}
+          {tab === "tools" && <MediaSettings on={s.mediaEnabled} video={edition.video} onChange={(on) => setS({ ...s, mediaEnabled: on })} />}
+          {tab === "tools" && (
+            <MCPSettings
+              servers={s.mcpServers}
+              saved={settings.mcpServers}
+              statuses={statuses}
+              onChange={(list) => setS({ ...s, mcpServers: list })}
+            />
+          )}
+
+          {tab === "prompts" && <PromptSettings prompts={s.prompts} onChange={(prompts) => setS({ ...s, prompts })} />}
+
+          {tab === "voice" && <VoiceSettings s={s} setS={setS} />}
+
+          {tab === "schedules" && <ScheduleSettings s={s} setS={setS} />}
+
+          {tab === "phone" && <PhoneSettings s={s} setS={setS} onApply={() => save(false)} />}
+
+          {tab === "integrations" && (
+            <IntegrationSettings
+              s={s}
+              setS={setS}
+              onTokenRegenerated={(saved) => {
+                onSaved(saved);
+                setS({ ...s, api: { ...s.api, token: saved.api.token } });
+              }}
+            />
+          )}
+
+          {tab === "data" && <DataSettings onImported={onImported} />}
+
+          {tab === "server" && (
+            <>
+              <label>
+                ds4 folder
+                <div className="row">
+                  <input className="mono grow" value={s.server.ds4Dir} onChange={(e) => setS({ ...s, server: { ...s.server, ds4Dir: e.target.value } })} />
+                  <button
+                    type="button"
+                    disabled={finding}
+                    onClick={async () => {
+                      setFinding(true);
+                      setFindMsg("");
+                      try {
+                        const dir = await api.findDs4Folder();
+                        setS((cur) => ({ ...cur, server: { ...cur.server, ds4Dir: dir } }));
+                        setFindMsg(dir === s.server.ds4Dir ? "That's already the right folder." : `Found it in ${dir}. Click Save to keep it.`);
+                      } catch (e) {
+                        setFindMsg(errText(e));
+                      } finally {
+                        setFinding(false);
+                      }
+                    }}
+                  >
+                    {finding ? "Looking…" : "Find"}
+                  </button>
+                </div>
+                <span className="muted small">{findMsg || "The folder that contains the ds4-server program. If it's wrong, the app looks for it when the server starts."}</span>
+              </label>
+              <div className="row">
+                <label className="grow">
+                  Port
+                  <input type="number" value={s.server.port} onChange={(e) => setS({ ...s, server: { ...s.server, port: Number(e.target.value) } })} />
+                </label>
+                <label className="grow">
+                  Context size (tokens)
+                  <input type="number" step={1024} value={s.server.ctx} onChange={(e) => setS({ ...s, server: { ...s.server, ctx: Number(e.target.value) } })} />
+                </label>
+              </div>
+              <label>
+                Extra arguments
+                <input className="mono" value={s.server.extraArgs} placeholder="e.g. --host 0.0.0.0" onChange={(e) => setS({ ...s, server: { ...s.server, extraArgs: e.target.value } })} />
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={s.server.autoStart} onChange={(e) => setS({ ...s, server: { ...s.server, autoStart: e.target.checked } })} />
+                Start ds4 when Owlbright opens
+                <span className="muted small">&nbsp;(follows how you left it: starting ds4 turns this on, stopping it turns it off)</span>
+              </label>
+              <label>
+                Unload the model after it's unused for
+                <div className="row">
+                  <input type="number" min={0} style={{ width: 100 }} value={s.server.idleMinutes} onChange={(e) => setS({ ...s, server: { ...s.server, idleMinutes: Math.max(0, Number(e.target.value)) } })} />
+                  <span className="muted small">minutes (0 = never). Frees about 85 GB of memory; it reloads on your next message.</span>
+                </div>
+              </label>
+              <p className="muted small">Changes to the port, context or arguments apply the next time the server starts. The app stops the server when you quit, unless it was already running before the app opened.</p>
+            </>
+          )}
+        </div>
+        {err && <div className="form-err">{err}</div>}
+        <div className="modal-foot">
+          <button className="secondary" onClick={onClose}>Cancel</button>
+          <button className="secondary" onClick={() => save(false)}>Apply</button>
+          <button className="primary" onClick={() => save(true)}>Save</button>
+        </div>
+      </div>
+    </div>
+  );
+}

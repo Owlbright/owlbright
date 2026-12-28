@@ -1,0 +1,2328 @@
+// Owlbright Pilot helper.
+//
+// A small background program that the Owlbright app starts. It reads the
+// accessibility tree of the app you're using, takes screenshots, clicks and
+// types, and shows the floating command bar. It talks to Owlbright with one
+// JSON object per line: requests on stdin, replies and events on stdout.
+//
+// Request:  {"id": 1, "cmd": "tree", "args": {...}}
+// Reply:    {"id": 1, "ok": true, "result": {...}}  or  {"id": 1, "ok": false, "error": "..."}
+// Event:    {"event": "submit", "text": "..."}
+//
+// It never types into password fields, and every event it posts is tagged so
+// its own Escape key presses don't count as "stop".
+
+import ApplicationServices
+import AVFoundation
+import Carbon.HIToolbox
+import Cocoa
+import ScreenCaptureKit
+import Speech
+
+setvbuf(stdout, nil, _IOLBF, 0)
+
+// When Owlbright starts this as its own app ("Owlbright Pilot.app"), it
+// passes a socket to talk over instead of stdin and stdout. Running as a
+// separate app gives Pilot its own permissions, which survive rebuilds of
+// Owlbright.
+if let i = CommandLine.arguments.firstIndex(of: "--connect"), i + 1 < CommandLine.arguments.count {
+    let path = CommandLine.arguments[i + 1]
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+    _ = withUnsafeMutablePointer(to: &addr.sun_path) { ptr in
+        ptr.withMemoryRebound(to: CChar.self, capacity: maxLen) { strncpy($0, path, maxLen - 1) }
+    }
+    let ok = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    guard fd >= 0, ok == 0 else { exit(2) }
+    dup2(fd, STDIN_FILENO)
+    dup2(fd, STDOUT_FILENO)
+    close(fd)
+}
+
+let ownEventTag: Int64 = 0x0B1B_0B1B
+
+// MARK: - Output
+
+let outLock = NSLock()
+
+func send(_ obj: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: obj, options: []),
+          var line = String(data: data, encoding: .utf8) else { return }
+    line += "\n"
+    outLock.lock()
+    FileHandle.standardOutput.write(line.data(using: .utf8)!)
+    outLock.unlock()
+}
+
+func reply(_ id: Any?, _ result: Any) {
+    send(["id": id ?? NSNull(), "ok": true, "result": result])
+}
+
+func fail(_ id: Any?, _ message: String) {
+    send(["id": id ?? NSNull(), "ok": false, "error": message])
+}
+
+func emit(_ event: String, _ extra: [String: Any] = [:]) {
+    var obj = extra
+    obj["event"] = event
+    send(obj)
+}
+
+struct PilotError: Error {
+    let message: String
+    init(_ m: String) { message = m }
+}
+
+// MARK: - Accessibility helpers
+
+func attr(_ el: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    let err = AXUIElementCopyAttributeValue(el, name as CFString, &value)
+    return err == .success ? value : nil
+}
+
+func attrString(_ el: AXUIElement, _ name: String) -> String {
+    guard let v = attr(el, name) else { return "" }
+    if let s = v as? String { return s }
+    if let n = v as? NSNumber { return n.stringValue }
+    if let u = v as? URL { return u.absoluteString }
+    return ""
+}
+
+func attrBool(_ el: AXUIElement, _ name: String) -> Bool? {
+    guard let v = attr(el, name) else { return nil }
+    if let n = v as? NSNumber { return n.boolValue }
+    return nil
+}
+
+func frameOf(_ el: AXUIElement) -> CGRect? {
+    guard let p = attr(el, kAXPositionAttribute), let s = attr(el, kAXSizeAttribute),
+          CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+    var point = CGPoint.zero
+    var size = CGSize.zero
+    AXValueGetValue(p as! AXValue, .cgPoint, &point)
+    AXValueGetValue(s as! AXValue, .cgSize, &size)
+    return CGRect(origin: point, size: size)
+}
+
+func children(_ el: AXUIElement) -> [AXUIElement] {
+    guard let v = attr(el, kAXChildrenAttribute) as? [AXUIElement] else { return [] }
+    return v
+}
+
+func actions(_ el: AXUIElement) -> [String] {
+    var names: CFArray?
+    guard AXUIElementCopyActionNames(el, &names) == .success, let list = names as? [String] else { return [] }
+    return list
+}
+
+func isSettable(_ el: AXUIElement, _ name: String) -> Bool {
+    var settable: DarwinBoolean = false
+    return AXUIElementIsAttributeSettable(el, name as CFString, &settable) == .success && settable.boolValue
+}
+
+func isSecure(_ el: AXUIElement) -> Bool {
+    let role = attrString(el, kAXRoleAttribute)
+    let sub = attrString(el, kAXSubroleAttribute)
+    return sub == "AXSecureTextField" || role == "AXSecureTextField"
+}
+
+func frontmostApp() -> NSRunningApplication? {
+    let f = NSWorkspace.shared.frontmostApplication
+    // Pilot's own bar in front: keys go back to the app before it (giveFocusBack).
+    if f?.processIdentifier == getpid() {
+        var o: NSRunningApplication? = nil
+        if Thread.isMainThread { o = lastOtherApp } else { DispatchQueue.main.sync { o = lastOtherApp } }
+        if let o = o, !o.isTerminated { return o }
+    }
+    return f
+}
+
+let systemWide = AXUIElementCreateSystemWide()
+
+// Elements from the last tree, so the app can refer to them by number.
+var lastElements: [AXUIElement] = []
+let elementsLock = NSLock()
+
+func element(_ id: Int) throws -> AXUIElement {
+    elementsLock.lock()
+    defer { elementsLock.unlock() }
+    guard id >= 0, id < lastElements.count else { throw PilotError("element \(id) isn't on screen any more. Look again") }
+    return lastElements[id]
+}
+
+let interestingRoles: Set<String> = [
+    "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXTextField", "AXTextArea",
+    "AXComboBox", "AXSlider", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXDisclosureTriangle", "AXIncrementor",
+    "AXSearchField", "AXSecureTextField", "AXTab", "AXCell", "AXRow", "AXColorWell", "AXDateField",
+    "AXSegmentedControl", "AXSwitch", "AXToggle", "AXHeading", "AXImage", "AXStaticText", "AXWebArea",
+]
+
+func shortRole(_ role: String, _ sub: String) -> String {
+    if sub == "AXSecureTextField" { return "password field" }
+    if sub == "AXSearchField" { return "search field" }
+    if sub == "AXSwitch" { return "switch" }
+    if sub == "AXTabButton" { return "tab" }
+    var r = role.hasPrefix("AX") ? String(role.dropFirst(2)) : role
+    // CamelCase to words: "PopUpButton" -> "pop up button".
+    var out = ""
+    for ch in r {
+        if ch.isUppercase && !out.isEmpty { out += " " }
+        out += ch.lowercased()
+    }
+    r = out
+    return r
+}
+
+func clip(_ s: String, _ n: Int) -> String {
+    let t = s.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+    return t.count > n ? String(t.prefix(n)) + "…" : t
+}
+
+var treeWoken = Set<pid_t>()
+
+// Processes that show macOS permission and password prompts.
+let permissionOwners: Set<String> = ["UserNotificationCenter", "SecurityAgent", "CoreServicesUIAgent", "universalAccessAuthWarn", "tccd", "coreautha", "LocalAuthenticationRemoteService"]
+
+// Security software (antivirus, firewalls): its alerts are normal windows,
+// so they're reported by owner name whatever their level.
+let securityOwnerWords = ["bitdefender", "little snitch", "lulu", "blockblock", "malwarebytes", "sophos", "crowdstrike",
+                          "sentinelone", "intego", "virusbarrier", "kaspersky", "mcafee", "norton", "avast", "trend micro", "clamxav", "webroot"]
+func isSecurityOwner(_ owner: String) -> Bool {
+    let o = owner.lowercased()
+    return securityOwnerWords.contains { o.contains($0) }
+}
+
+// otherPrompts lists windows from other processes floating over the screen
+// at alert or modal level: permission prompts, system alerts, password
+// requests. Only the owner's name is read, which needs no extra permission.
+func otherPrompts(excluding pid: pid_t) -> [String] {
+    guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+    let skip: Set<String> = ["Window Server", "Dock", "Control Center", "SystemUIServer", "Notification Center", "Owlbright Pilot",
+                             "Spotlight", "TextInputMenuAgent", "Wallpaper", "WindowManager", "Owlbright", "loginwindow", "screencapture",
+                             "Screenshot", "Menu Bar", "Siri", "AutoFill"]
+    var out: [String] = []
+    let me = getpid()
+    for w in info {
+        let owner = (w[kCGWindowOwnerName as String] as? String) ?? ""
+        let opid = (w[kCGWindowOwnerPID as String] as? Int).map { pid_t($0) } ?? 0
+        let layer = (w[kCGWindowLayer as String] as? Int) ?? 0
+        let alpha = (w[kCGWindowAlpha as String] as? Double) ?? 1
+        guard opid != pid, opid != me, alpha > 0.1, !owner.isEmpty, !skip.contains(owner) else { continue }
+        // Modal panels (8) and alerts (above), but not the menu bar or the screen saver.
+        if (layer >= 8 && layer < 24) || permissionOwners.contains(owner) || isSecurityOwner(owner) {
+            if !out.contains(owner) { out.append(owner) }
+        }
+    }
+    return out
+}
+
+// tree walks the focused window of the frontmost app (or the given app) and
+// returns the elements worth acting on, numbered.
+func tree(_ args: [String: Any]) throws -> [String: Any] {
+    guard let app = frontmostApp() else { throw PilotError("no app is in front") }
+    let maxNodes = (args["maxNodes"] as? Int) ?? 160
+    let pid = app.processIdentifier
+    let appEl = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(appEl, 0.8)
+    // Chrome, Electron and other Chromium apps only build their tree when asked.
+    AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+    // The first time, they need a moment to build it (Electron apps answered
+    // with 4 elements on the first read and 160 a second later).
+    if !treeWoken.contains(pid) {
+        treeWoken.insert(pid)
+        usleep(500_000)
+    }
+    let started = Date()
+
+    var roots: [AXUIElement] = []
+    var windowTitle = ""
+    var windowFrame: CGRect? = nil
+    if let w = attr(appEl, kAXFocusedWindowAttribute) {
+        let win = w as! AXUIElement
+        roots.append(win)
+        windowTitle = attrString(win, kAXTitleAttribute)
+        windowFrame = frameOf(win)
+    } else if let ws = attr(appEl, kAXWindowsAttribute) as? [AXUIElement], let first = ws.first {
+        roots.append(first)
+        windowTitle = attrString(first, kAXTitleAttribute)
+        windowFrame = frameOf(first)
+    }
+    // Sheets and dialogs show up as children of the window, so they're covered.
+
+    // Candidates are collected first (up to a few times the limit), then the
+    // least useful are dropped: list rows and plain text go before buttons
+    // and fields, so long lists (mail, chats, files) don't hide the controls.
+    var cands: [(el: AXUIElement, n: [String: Any], pri: Int)] = []
+    let candCap = maxNodes * 4
+    var visited = 0
+    var webTop: CGFloat? = nil // top of the page in a browser
+    var textCount = 0
+    var cellCount = 0
+    var hiddenCells = 0
+    var focusedID: Int? = nil
+    let focusedEl: AXUIElement? = attr(appEl, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement }
+
+    // Web pages put dialogs (Gmail's compose window, cookie banners, sign-in
+    // pop-ups) at the end of the page, so in screen order they were the first
+    // to be dropped. Everything inside one ranks ahead of the page behind it.
+    let dialogSubroles: Set<String> = ["AXApplicationDialog", "AXApplicationAlertDialog", "AXDialog", "AXSystemDialog"]
+    let dialogControlRoles: Set<String> = ["AXButton", "AXPopUpButton", "AXMenuButton", "AXTextField", "AXTextArea", "AXComboBox",
+                                           "AXCheckBox", "AXRadioButton", "AXLink", "AXHeading", "AXSearchField", "AXSlider", "AXTab"]
+    var dialogRoots: [String] = []
+    func walk(_ el: AXUIElement, _ depth: Int, _ inDialogIn: Bool = false) {
+        if cands.count >= candCap || depth > 40 || visited > 5000 || Date().timeIntervalSince(started) > 2.5 { return }
+        visited += 1
+        let role = attrString(el, kAXRoleAttribute)
+        // Empty spreadsheet cells are by far the most common element in a
+        // grid (1,700 in one Excel window): skip them after reading only
+        // their value and whether they hold anything.
+        if role == "AXCell" && attrString(el, kAXValueAttribute).isEmpty {
+            var n: CFIndex = 0
+            AXUIElementGetAttributeValueCount(el, kAXChildrenAttribute as CFString, &n)
+            if n == 0 && !(focusedEl.map { CFEqual($0, el) } ?? false) {
+                hiddenCells += 1
+                return
+            }
+        }
+        let sub = attrString(el, kAXSubroleAttribute)
+        let frame = frameOf(el)
+        var inDialog = inDialogIn
+        if !inDialog && (dialogSubroles.contains(sub) || role == "AXSheet"
+            || (role == "AXGroup" && attrString(el, kAXRoleDescriptionAttribute).lowercased().hasSuffix("dialog"))) {
+            // A real pop-up covers part of the window. Gmail also marks a
+            // wrapper around the whole page as a dialog; that one doesn't count.
+            if let f = frame, let wf = windowFrame, wf.width > 0, wf.height > 0 {
+                inDialog = f.width * f.height < 0.6 * wf.width * wf.height
+            } else {
+                inDialog = role == "AXSheet"
+            }
+            if inDialog, dialogRoots.count < 20 {
+                let fs = frame.map { "\(Int($0.origin.x)),\(Int($0.origin.y)) \(Int($0.width))x\(Int($0.height))" } ?? "no frame"
+                dialogRoots.append("\(role)/\(sub)/\(attrString(el, kAXRoleDescriptionAttribute)) depth \(depth) \(fs)")
+            }
+        }
+        // Skip things scrolled far outside the window.
+        if let f = frame, let wf = windowFrame, f.width > 0, f.height > 0,
+           !f.intersects(wf.insetBy(dx: -4, dy: -4)) {
+            return
+        }
+        let acts = actions(el)
+        let title = attrString(el, kAXTitleAttribute)
+        let desc = attrString(el, kAXDescriptionAttribute)
+        let help = attrString(el, kAXHelpAttribute)
+        let placeholder = attrString(el, "AXPlaceholderValue")
+        var value = attrString(el, kAXValueAttribute)
+        let secure = isSecure(el)
+        if secure { value = value.isEmpty ? "" : "(hidden)" }
+        let label = [title, desc].first(where: { !$0.isEmpty }) ?? ""
+        let actionable = acts.contains(kAXPressAction) || acts.contains("AXConfirm") || acts.contains("AXPick")
+            || isSettable(el, kAXValueAttribute) || role == "AXTextField" || role == "AXTextArea"
+        let textual = (role == "AXStaticText" && !value.isEmpty) || role == "AXHeading"
+        var keep = (interestingRoles.contains(role) && (actionable || textual || !label.isEmpty)) || (actionable && !label.isEmpty)
+        // Spreadsheet grids have hundreds of cells and would crowd out every
+        // button: list only cells with something in them (plus the focused
+        // and selected ones), and not too many of those.
+        if keep && role == "AXCell" {
+            let isFocused = focusedEl.map { CFEqual($0, el) } ?? false
+            if !isFocused && attrBool(el, kAXSelectedAttribute) != true && (value.isEmpty || cellCount >= 60) {
+                keep = false
+                hiddenCells += 1
+            } else {
+                cellCount += 1
+            }
+        }
+        // Plain text is useful context but crowds out controls; keep some.
+        if keep && !actionable && (role == "AXStaticText" || role == "AXImage") {
+            textCount += 1
+            if textCount > 40 { keep = false }
+        }
+        if role == "AXWebArea", webTop == nil, let f = frame, f.height > 100 { webTop = f.minY }
+        if keep && !(role == "AXImage" && label.isEmpty && !actionable) && role != "AXWebArea" {
+            var n: [String: Any] = ["role": shortRole(role, sub), "depth": depth]
+            if !label.isEmpty { n["label"] = clip(label, 80) }
+            if !value.isEmpty && value != label { n["value"] = clip(value, role == "AXStaticText" ? 100 : 80) }
+            if !placeholder.isEmpty { n["placeholder"] = clip(placeholder, 60) }
+            if !help.isEmpty && label.isEmpty { n["help"] = clip(help, 60) }
+            if let f = frame { n["frame"] = [Int(f.origin.x), Int(f.origin.y), Int(f.width), Int(f.height)] }
+            if attrBool(el, kAXEnabledAttribute) == false { n["disabled"] = true }
+            if secure { n["secure"] = true }
+            var pri = 1
+            switch role {
+            case "AXRow", "AXCell", "AXOutline", "AXColumn": pri = 3
+            case "AXStaticText", "AXImage": pri = 4
+            case "AXHeading": pri = 2
+            default: pri = actionable ? 1 : 2
+            }
+            if let fe = focusedEl, CFEqual(fe, el) { n["focused"] = true; pri = 0 }
+            if attrBool(el, kAXSelectedAttribute) == true { n["selected"] = true; pri = min(pri, 1) }
+            if role == "AXSheet" || sub == "AXDialog" || sub == "AXSystemDialog" { pri = 0 }
+            if inDialog {
+                // Only its controls and headings jump ahead; text and rows
+                // (a signature, a quoted message) rank as usual.
+                // (Text inside an editable message body reports as settable,
+                // so it's the role that decides, not being actionable.)
+                if dialogControlRoles.contains(role) { pri = 0 }
+                n["inDialog"] = true
+            }
+            cands.append((el, n, pri))
+        }
+        for c in children(el) { walk(c, depth + 1, inDialog) }
+    }
+    for r in roots { walk(r, 0) }
+
+    var dropped: [String: Int] = [:]
+    // In a browser, the bookmarks bar, extension buttons and account menu sit
+    // above the page and cost about 30 lines on every step. Keep only the
+    // tabs, the address bar and the navigation buttons up there.
+    let browsers: Set<String> = ["com.google.Chrome", "com.apple.Safari", "com.brave.Browser", "com.microsoft.edgemac",
+                                 "company.thebrowser.Browser", "org.mozilla.firefox", "com.operasoftware.Opera", "com.vivaldi.Vivaldi"]
+    if let top = webTop, browsers.contains(app.bundleIdentifier ?? "") {
+        let navLabels: Set<String> = ["back", "forward", "reload", "new tab", "stop", "close", "home"]
+        cands = cands.filter { c in
+            guard let fr = c.n["frame"] as? [Int], fr.count == 4 else { return true }
+            if CGFloat(fr[1]) >= top - 1 || c.pri == 0 { return true }
+            let role = (c.n["role"] as? String) ?? ""
+            let label = ((c.n["label"] as? String) ?? "").lowercased()
+            if role == "tab" || role == "text field" || role == "search field" || navLabels.contains(label) || label.hasPrefix("close") { return true }
+            dropped["browser", default: 0] += 1
+            return false
+        }
+    }
+    // Keep the most useful maxNodes, in screen order.
+    var keepIdx = Array(cands.indices)
+    if cands.count > maxNodes {
+        let ranked = cands.indices.sorted { (cands[$0].pri, $0) < (cands[$1].pri, $1) }
+        keepIdx = Array(ranked.prefix(maxNodes)).sorted()
+        let kept = Set(keepIdx)
+        for i in cands.indices where !kept.contains(i) {
+            let kind = cands[i].pri >= 4 ? "text" : cands[i].pri == 3 ? "rows" : "controls"
+            dropped[kind, default: 0] += 1
+        }
+    }
+    var nodes: [[String: Any]] = []
+    var refs: [AXUIElement] = []
+    for i in keepIdx {
+        var n = cands[i].n
+        n["id"] = refs.count
+        if n["focused"] != nil { focusedID = refs.count }
+        refs.append(cands[i].el)
+        nodes.append(n)
+    }
+
+    // A sheet or dialog in front of the window.
+    var modal: [String: Any]? = nil
+    if let w = roots.first {
+        // On macOS 27 an open sheet is reported as the focused window itself
+        // (role AXSheet); older versions list it as a child of the window.
+        let wrole = attrString(w, kAXRoleAttribute)
+        let sheets = children(w).filter { attrString($0, kAXRoleAttribute) == "AXSheet" }
+        let wsub = attrString(w, kAXSubroleAttribute)
+        let panelTitle = windowTitle.range(of: #"^(Open|Save|Save As|Export|Export As|Print|Choose|Rename|Duplicate)\b"#, options: .regularExpression) != nil
+        if wrole == "AXSheet" {
+            let parent = ((attr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []).first.map { attrString($0, kAXTitleAttribute) } ?? ""
+            modal = ["kind": "sheet", "title": clip(parent, 80)]
+        } else if let sh = sheets.first {
+            modal = ["kind": "sheet", "title": clip(attrString(sh, kAXTitleAttribute), 80)]
+        } else if wsub == "AXDialog" || wsub == "AXSystemDialog" || attrBool(w, "AXModal") == true || panelTitle {
+            modal = ["kind": "dialog", "title": clip(windowTitle, 80)]
+        }
+    }
+
+    elementsLock.lock()
+    lastElements = refs
+    elementsLock.unlock()
+
+    var result: [String: Any] = [
+        "app": app.localizedName ?? "", "bundleId": app.bundleIdentifier ?? "", "pid": Int(pid),
+        "window": windowTitle, "nodes": nodes, "truncated": cands.count >= candCap || visited > 5000, "hiddenCells": hiddenCells,
+        "dropped": dropped, "prompts": otherPrompts(excluding: pid),
+        "visited": visited, "ms": Int(Date().timeIntervalSince(started) * 1000),
+    ]
+    if let wf = windowFrame { result["windowFrame"] = [Int(wf.origin.x), Int(wf.origin.y), Int(wf.width), Int(wf.height)] }
+    if let f = focusedID { result["focused"] = f }
+    if let m = modal { result["modal"] = m }
+    if args["debug"] as? Bool == true, let w = roots.first {
+        result["debugWindow"] = [attrString(w, kAXRoleAttribute), attrString(w, kAXSubroleAttribute), attrString(w, kAXTitleAttribute),
+                                 String(describing: attrBool(w, "AXModal"))]
+        result["debugDialogs"] = dialogRoots
+        result["debugChildren"] = children(w).map { attrString($0, kAXRoleAttribute) + "/" + attrString($0, kAXSubroleAttribute) }
+        result["debugWindows"] = ((attr(appEl, kAXWindowsAttribute) as? [AXUIElement]) ?? []).map {
+            attrString($0, kAXRoleAttribute) + "/" + attrString($0, kAXSubroleAttribute) + "/" + attrString($0, kAXTitleAttribute) + "/modal=" + String(describing: attrBool($0, "AXModal"))
+        }
+    }
+    result["secureInput"] = IsSecureEventInputEnabled()
+    return result
+}
+
+// MARK: - Input
+
+func post(_ ev: CGEvent?) {
+    guard let ev = ev else { return }
+    ev.setIntegerValueField(.eventSourceUserData, value: ownEventTag)
+    ev.post(tap: .cghidEventTap)
+}
+
+func click(at p: CGPoint, button: String = "left", count: Int = 1) {
+    let (down, up, btn): (CGEventType, CGEventType, CGMouseButton) = {
+        switch button {
+        case "right": return (.rightMouseDown, .rightMouseUp, .right)
+        default: return (.leftMouseDown, .leftMouseUp, .left)
+        }
+    }()
+    post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: btn))
+    usleep(30_000)
+    for i in 1...max(1, min(count, 3)) {
+        let d = CGEvent(mouseEventSource: nil, mouseType: down, mouseCursorPosition: p, mouseButton: btn)
+        d?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
+        post(d)
+        usleep(20_000)
+        let u = CGEvent(mouseEventSource: nil, mouseType: up, mouseCursorPosition: p, mouseButton: btn)
+        u?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
+        post(u)
+        usleep(40_000)
+    }
+}
+
+// glide moves the pointer to b in steps, each event carrying how far it
+// moved, like a real mouse. Web pages ignored a single jump (no hover).
+func glide(to b: CGPoint, type: CGEventType = .mouseMoved, steps: Int = 12, pause: useconds_t = 12_000) {
+    let a = CGEvent(source: nil)?.location ?? b
+    var last = a
+    for i in 1...steps {
+        let t = CGFloat(i) / CGFloat(steps)
+        let p = CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+        let ev = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .left)
+        ev?.setIntegerValueField(.mouseEventDeltaX, value: Int64((p.x - last.x).rounded()))
+        ev?.setIntegerValueField(.mouseEventDeltaY, value: Int64((p.y - last.y).rounded()))
+        post(ev)
+        last = p
+        usleep(pause)
+    }
+}
+
+// drag presses at one point, moves in steps and lets go at another, so apps
+// and web pages see a real drag (Chrome starts a drag only after a small
+// first movement).
+func drag(from a: CGPoint, to b: CGPoint) {
+    glide(to: a)
+    usleep(80_000)
+    post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: a, mouseButton: .left))
+    usleep(200_000)
+    glide(to: CGPoint(x: a.x + 6, y: a.y + 6), type: .leftMouseDragged, steps: 3, pause: 40_000)
+    usleep(100_000)
+    glide(to: b, type: .leftMouseDragged, steps: 25, pause: 16_000)
+    usleep(200_000)
+    post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: b, mouseButton: .left))
+}
+
+func focusedIsSecure() -> Bool {
+    if IsSecureEventInputEnabled() { return true }
+    guard let f = attr(systemWide, kAXFocusedUIElementAttribute) else { return false }
+    return isSecure(f as! AXUIElement)
+}
+
+func typeText(_ text: String, realKeys: Bool = false) throws {
+    if focusedIsSecure() { throw PilotError("the focused field is a password field. Owlbright never types passwords; ask the user to type it") }
+    // In spreadsheets a typed Tab or newline character doesn't move to the
+    // next cell; real Tab and Return key presses do.
+    if realKeys && text.contains(where: { $0 == "\t" || $0 == "\n" }) {
+        var seg = ""
+        for ch in text {
+            if ch == "\t" || ch == "\n" {
+                if !seg.isEmpty { try typeText(seg) }
+                seg = ""
+                usleep(30_000)
+                try pressKeys(ch == "\t" ? "tab" : "return")
+                usleep(60_000)
+            } else {
+                seg.append(ch)
+            }
+        }
+        if !seg.isEmpty { try typeText(seg) }
+        return
+    }
+    let src = CGEventSource(stateID: .hidSystemState)
+    // Type like a keyboard: each character as the key that makes it in the
+    // current layout. Chrome ignored injected text right after a click but
+    // took real key presses. Characters with no key (emoji, other scripts)
+    // are injected one by one.
+    let map = layoutKeys()
+    if !map.isEmpty {
+        for ch in text {
+            if let (code, shift) = map[ch] {
+                let d = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true)
+                let u = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false)
+                // Set the flags every time: the event source remembers the last
+                // ones, so one capital letter made the rest capital too.
+                let fl: CGEventFlags = shift ? .maskShift : []
+                d?.flags = fl; u?.flags = fl
+                post(d); post(u)
+            } else {
+                let units = Array(String(ch).utf16)
+                let d = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true)
+                d?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                let u = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false)
+                u?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                post(d); post(u)
+            }
+            usleep(4_000)
+        }
+        return
+    }
+    var units = Array(text.utf16)
+    while !units.isEmpty {
+        let chunk = Array(units.prefix(16))
+        units.removeFirst(chunk.count)
+        let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true)
+        down?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+        post(down)
+        let up = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: false)
+        up?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+        post(up)
+        usleep(8_000)
+    }
+}
+
+// layoutKeys maps each character the current keyboard layout can type
+// without dead keys to its key code and whether Shift is needed. Read each
+// time, so a layout switch is picked up. The input source calls must run on
+// the main thread: on macOS 27 they crash (a libdispatch assertion) when
+// called from the request queue.
+func layoutKeys() -> [Character: (CGKeyCode, Bool)] {
+    if Thread.isMainThread { return readLayoutKeys() }
+    var map: [Character: (CGKeyCode, Bool)] = [:]
+    DispatchQueue.main.sync { map = readLayoutKeys() }
+    return map
+}
+
+private func readLayoutKeys() -> [Character: (CGKeyCode, Bool)] {
+    guard let src = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+          let ptr = TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData) else { return [:] }
+    let data = Unmanaged<CFData>.fromOpaque(ptr).takeUnretainedValue() as Data
+    var map: [Character: (CGKeyCode, Bool)] = [:]
+    // Keypad keys (65 to 92) type digits too; the main keys are preferred.
+    let codes = Array(0..<65) + Array(93..<128)
+    data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+        guard let base = raw.baseAddress else { return }
+        let layout = base.assumingMemoryBound(to: UCKeyboardLayout.self)
+        for shift in [false, true] {
+            for code in codes {
+                var dead: UInt32 = 0
+                var len = 0
+                var chars = [UniChar](repeating: 0, count: 4)
+                let mods: UInt32 = shift ? UInt32((shiftKey >> 8) & 0xFF) : 0
+                let st = UCKeyTranslate(layout, UInt16(code), UInt16(kUCKeyActionDown), mods, UInt32(LMGetKbdType()),
+                                        OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &len, &chars)
+                guard st == noErr, len == 1, chars[0] >= 0x20, chars[0] != 0x7f else { continue }
+                if let ch = String(utf16CodeUnits: chars, count: 1).first, map[ch] == nil { map[ch] = (CGKeyCode(code), shift) }
+            }
+        }
+    }
+    return map
+}
+
+let keyCodes: [String: Int] = [
+    "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D, "e": kVK_ANSI_E, "f": kVK_ANSI_F,
+    "g": kVK_ANSI_G, "h": kVK_ANSI_H, "i": kVK_ANSI_I, "j": kVK_ANSI_J, "k": kVK_ANSI_K, "l": kVK_ANSI_L,
+    "m": kVK_ANSI_M, "n": kVK_ANSI_N, "o": kVK_ANSI_O, "p": kVK_ANSI_P, "q": kVK_ANSI_Q, "r": kVK_ANSI_R,
+    "s": kVK_ANSI_S, "t": kVK_ANSI_T, "u": kVK_ANSI_U, "v": kVK_ANSI_V, "w": kVK_ANSI_W, "x": kVK_ANSI_X,
+    "y": kVK_ANSI_Y, "z": kVK_ANSI_Z,
+    "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4,
+    "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
+    "return": kVK_Return, "enter": kVK_Return, "tab": kVK_Tab, "space": kVK_Space, "delete": kVK_Delete,
+    "backspace": kVK_Delete, "forwarddelete": kVK_ForwardDelete, "escape": kVK_Escape, "esc": kVK_Escape,
+    "left": kVK_LeftArrow, "right": kVK_RightArrow, "up": kVK_UpArrow, "down": kVK_DownArrow,
+    "home": kVK_Home, "end": kVK_End, "pageup": kVK_PageUp, "pagedown": kVK_PageDown,
+    "f1": kVK_F1, "f2": kVK_F2, "f3": kVK_F3, "f4": kVK_F4, "f5": kVK_F5, "f6": kVK_F6,
+    "f7": kVK_F7, "f8": kVK_F8, "f9": kVK_F9, "f10": kVK_F10, "f11": kVK_F11, "f12": kVK_F12,
+    "-": kVK_ANSI_Minus, "=": kVK_ANSI_Equal, "[": kVK_ANSI_LeftBracket, "]": kVK_ANSI_RightBracket,
+    ";": kVK_ANSI_Semicolon, "'": kVK_ANSI_Quote, ",": kVK_ANSI_Comma, ".": kVK_ANSI_Period,
+    "/": kVK_ANSI_Slash, "\\": kVK_ANSI_Backslash, "`": kVK_ANSI_Grave,
+]
+
+func pressKeys(_ combo: String) throws {
+    let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+    var flags = CGEventFlags()
+    var key: String? = nil
+    for p in parts {
+        switch p {
+        case "cmd", "command", "meta", "super": flags.insert(.maskCommand)
+        case "shift": flags.insert(.maskShift)
+        case "alt", "option", "opt": flags.insert(.maskAlternate)
+        case "ctrl", "control": flags.insert(.maskControl)
+        case "fn": flags.insert(.maskSecondaryFn)
+        default: key = p
+        }
+    }
+    guard let k = key else { throw PilotError("unknown key \"\(combo)\"") }
+    var code: Int
+    if k.count == 1, let ch = k.first, let (c, _) = layoutKeys()[ch] {
+        // The key that types this letter in the user's layout: on AZERTY the
+        // US "A" key is Q, so cmd+a by US key code would be cmd+Q.
+        code = Int(c)
+    } else if let c = keyCodes[k] {
+        code = c
+    } else {
+        throw PilotError("unknown key \"\(combo)\"")
+    }
+    let src = CGEventSource(stateID: .hidSystemState)
+    let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code), keyDown: true)
+    down?.flags = flags
+    post(down)
+    usleep(15_000)
+    let up = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code), keyDown: false)
+    up?.flags = flags
+    post(up)
+}
+
+func scroll(dx: Int, dy: Int, at p: CGPoint?) {
+    if let p = p { post(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)) }
+    post(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: Int32(dy), wheel2: Int32(dx), wheel3: 0))
+}
+
+func center(_ f: CGRect) -> CGPoint { CGPoint(x: f.midX, y: f.midY) }
+
+func describe(_ el: AXUIElement) -> [String: Any] {
+    let role = attrString(el, kAXRoleAttribute)
+    let sub = attrString(el, kAXSubroleAttribute)
+    var d: [String: Any] = ["role": shortRole(role, sub)]
+    let label = [attrString(el, kAXTitleAttribute), attrString(el, kAXDescriptionAttribute)].first(where: { !$0.isEmpty }) ?? ""
+    if !label.isEmpty { d["label"] = clip(label, 80) }
+    if isSecure(el) {
+        d["secure"] = true
+    } else if let v = attr(el, kAXValueAttribute) as? String {
+        d["value"] = clip(v, 400)
+    }
+    var pid: pid_t = 0
+    if AXUIElementGetPid(el, &pid) == .success, let app = NSRunningApplication(processIdentifier: pid) {
+        d["app"] = app.localizedName ?? ""
+    }
+    return d
+}
+
+func press(_ id: Int) throws -> [String: Any] {
+    let el = try element(id)
+    let acts = actions(el)
+    for a in [kAXPressAction, "AXConfirm", "AXPick"] where acts.contains(a) {
+        if AXUIElementPerformAction(el, a as CFString) == .success { return ["via": "accessibility"] }
+    }
+    guard let f = frameOf(el), f.width > 0 else { throw PilotError("element \(id) can't be pressed and has no position") }
+    click(at: center(f))
+    return ["via": "click"]
+}
+
+func setText(_ id: Int, _ text: String) throws -> [String: Any] {
+    let el = try element(id)
+    if isSecure(el) { throw PilotError("that is a password field. Owlbright never types passwords; ask the user to type it") }
+    AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    usleep(60_000)
+    if isSettable(el, kAXValueAttribute),
+       AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFTypeRef) == .success {
+        // Some fields accept the value but ignore it; check.
+        if attrString(el, kAXValueAttribute) == text { return ["via": "accessibility"] }
+    }
+    if let f = frameOf(el), f.width > 0 { click(at: center(f)); usleep(80_000) }
+    try pressKeys("cmd+a")
+    usleep(30_000)
+    try typeText(text)
+    return ["via": "keyboard"]
+}
+
+// MARK: - Screenshots
+
+func displayFor(point: CGPoint) -> CGDirectDisplayID {
+    var ids = [CGDirectDisplayID](repeating: 0, count: 4)
+    var count: UInt32 = 0
+    if CGGetDisplaysWithPoint(point, 4, &ids, &count) == .success, count > 0 { return ids[0] }
+    return CGMainDisplayID()
+}
+
+func screenshot(_ args: [String: Any], _ done: @escaping (Result<[String: Any], PilotError>) -> Void) {
+    guard CGPreflightScreenCaptureAccess() else {
+        done(.failure(PilotError("Owlbright Pilot doesn't have Screen Recording permission. Turn it on in System Settings → Privacy & Security → Screen & System Audio Recording")))
+        return
+    }
+    let path = (args["path"] as? String) ?? NSTemporaryDirectory() + "owlbright-shot.jpg"
+    let maxWidth = (args["maxWidth"] as? Int) ?? 1280
+    // The display holding the focused window, or the main display.
+    var anchor = CGPoint(x: CGDisplayBounds(CGMainDisplayID()).midX, y: CGDisplayBounds(CGMainDisplayID()).midY)
+    if let app = frontmostApp() {
+        let appEl = AXUIElementCreateApplication(app.processIdentifier)
+        if let w = attr(appEl, kAXFocusedWindowAttribute), let f = frameOf(w as! AXUIElement) { anchor = center(f) }
+    }
+    let displayID = displayFor(point: anchor)
+    let bounds = CGDisplayBounds(displayID)
+    Task {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
+                done(.failure(PilotError("no display to capture")))
+                return
+            }
+            let mine = content.windows.filter { $0.owningApplication?.processID == getpid() }
+            let filter = SCContentFilter(display: display, excludingWindows: mine)
+            let config = SCStreamConfiguration()
+            let w = min(maxWidth, Int(bounds.width * 2))
+            config.width = w
+            config.height = Int(Double(w) * Double(bounds.height) / Double(bounds.width))
+            config.showsCursor = true
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let rep = NSBitmapImageRep(cgImage: image)
+            guard let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
+                done(.failure(PilotError("couldn't encode the screenshot")))
+                return
+            }
+            try data.write(to: URL(fileURLWithPath: path))
+            done(.success([
+                "path": path, "width": image.width, "height": image.height,
+                "display": [Int(bounds.origin.x), Int(bounds.origin.y), Int(bounds.width), Int(bounds.height)],
+            ]))
+        } catch {
+            done(.failure(PilotError("screenshot failed: \(error.localizedDescription)")))
+        }
+    }
+}
+
+// MARK: - On-screen marker
+//
+// A see-through window over each screen that ignores the mouse. It shows a
+// ring where Pilot is about to click, a pointer with a note in "show me"
+// mode, and a soft border while Pilot is in control.
+
+final class OverlayView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+final class Overlay {
+    var windows: [(NSWindow, NSScreen)] = []
+    var marks: [CALayer] = []
+    var borderOn = false
+    let purple = Owl.purple
+
+    init() {
+        rebuild()
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.rebuild()
+        }
+    }
+
+    func rebuild() {
+        for (w, _) in windows { w.orderOut(nil) }
+        windows = []
+        marks = []
+        for screen in NSScreen.screens {
+            let w = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            w.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+            w.backgroundColor = .clear
+            w.isOpaque = false
+            w.hasShadow = false
+            w.ignoresMouseEvents = true
+            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+            w.setAccessibilityElement(false)
+            let v = OverlayView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            v.wantsLayer = true
+            v.setAccessibilityElement(false)
+            w.contentView = v
+            w.setFrame(screen.frame, display: false)
+            windows.append((w, screen))
+        }
+        border(borderOn)
+    }
+
+    // Screen points from the accessibility API have their origin at the top
+    // left of the main display; Cocoa's is at the bottom left.
+    func locate(_ p: CGPoint) -> (NSWindow, CGPoint)? {
+        guard let mainH = NSScreen.screens.first?.frame.height else { return nil }
+        let cocoa = CGPoint(x: p.x, y: mainH - p.y)
+        for (w, screen) in windows where screen.frame.contains(cocoa) {
+            let local = CGPoint(x: cocoa.x - screen.frame.minX, y: screen.frame.maxY - cocoa.y)
+            return (w, local)
+        }
+        return nil
+    }
+
+    // Where the last ring is, in Cocoa screen coordinates, so the approval
+    // card can sit beside it.
+    var lastPoint: CGPoint? = nil
+
+    func pulse() {
+        guard let ring = marks.first else { return }
+        let a = CABasicAnimation(keyPath: "transform.scale")
+        a.fromValue = 1.0
+        a.toValue = 1.3
+        a.duration = 0.7
+        a.autoreverses = true
+        a.repeatCount = .infinity
+        ring.add(a, forKey: "pulse")
+    }
+
+    func stopPulse() { marks.first?.removeAnimation(forKey: "pulse") }
+
+    func clear() {
+        for m in marks { m.removeFromSuperlayer() }
+        marks = []
+        lastPoint = nil
+        for (w, _) in windows where !borderOn { w.orderOut(nil) }
+    }
+
+    func mark(at p: CGPoint, label: String, kind: String) {
+        clear()
+        guard let (w, local) = locate(p), let root = w.contentView?.layer else { return }
+        if let mainH = NSScreen.screens.first?.frame.height { lastPoint = CGPoint(x: p.x, y: mainH - p.y) }
+        w.orderFrontRegardless()
+        let r: CGFloat = kind == "point" ? 26 : 20
+        let ring = CAShapeLayer()
+        ring.path = CGPath(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2), transform: nil)
+        ring.position = local
+        ring.fillColor = purple.withAlphaComponent(0.18).cgColor
+        ring.strokeColor = purple.cgColor
+        ring.lineWidth = 3
+        ring.shadowColor = NSColor.black.cgColor
+        ring.shadowOpacity = 0.25
+        ring.shadowRadius = 4
+        ring.shadowOffset = .zero
+        root.addSublayer(ring)
+        marks.append(ring)
+        let grow = CABasicAnimation(keyPath: "transform.scale")
+        grow.fromValue = 1.8
+        grow.toValue = 1.0
+        grow.duration = 0.22
+        grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        ring.add(grow, forKey: "in")
+        if kind == "point" {
+            let pulse = CABasicAnimation(keyPath: "transform.scale")
+            pulse.fromValue = 1.0
+            pulse.toValue = 1.25
+            pulse.duration = 0.7
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.beginTime = CACurrentMediaTime() + 0.25
+            ring.add(pulse, forKey: "pulse")
+        }
+        if !label.isEmpty {
+            let text = CATextLayer()
+            text.string = label
+            text.font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+            text.fontSize = 13
+            text.foregroundColor = NSColor.white.cgColor
+            text.backgroundColor = purple.cgColor
+            text.cornerRadius = 7
+            text.alignmentMode = .left
+            text.contentsScale = w.backingScaleFactor
+            text.isWrapped = true
+            let maxW: CGFloat = 300
+            let attr = NSAttributedString(string: label, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
+            let size = attr.boundingRect(with: NSSize(width: maxW - 16, height: 200), options: [.usesLineFragmentOrigin]).size
+            let box = CGSize(width: ceil(size.width) + 16, height: ceil(size.height) + 10)
+            var origin = CGPoint(x: local.x + r + 8, y: local.y - box.height / 2)
+            let bounds = root.bounds
+            if origin.x + box.width > bounds.width - 8 { origin.x = local.x - r - 8 - box.width }
+            origin.y = min(max(8, origin.y), bounds.height - box.height - 8)
+            text.frame = CGRect(origin: origin, size: box)
+            // CATextLayer has no padding, so inset with a sublayer.
+            let holder = CALayer()
+            holder.frame = text.frame
+            holder.backgroundColor = purple.cgColor
+            holder.cornerRadius = 7
+            text.frame = CGRect(x: 8, y: 5, width: box.width - 16, height: box.height - 10)
+            text.backgroundColor = NSColor.clear.cgColor
+            holder.addSublayer(text)
+            root.addSublayer(holder)
+            marks.append(holder)
+        }
+    }
+
+    func border(_ on: Bool) {
+        borderOn = on
+        for (w, _) in windows {
+            guard let root = w.contentView?.layer else { continue }
+            root.sublayers?.filter { $0.name == "border" }.forEach { $0.removeFromSuperlayer() }
+            if on {
+                let b = CALayer()
+                b.name = "border"
+                b.frame = root.bounds
+                b.borderColor = purple.withAlphaComponent(0.85).cgColor
+                b.borderWidth = 4
+                b.cornerRadius = 10
+                let glow = CABasicAnimation(keyPath: "opacity")
+                glow.fromValue = 1.0
+                glow.toValue = 0.45
+                glow.duration = 1.2
+                glow.autoreverses = true
+                glow.repeatCount = .infinity
+                b.add(glow, forKey: "glow")
+                root.insertSublayer(b, at: 0)
+                w.orderFrontRegardless()
+            } else if marks.isEmpty {
+                w.orderOut(nil)
+            }
+        }
+    }
+}
+
+var overlay: Overlay! = nil
+
+// MARK: - Live voice
+//
+// Hands-free listening with Apple's on-device speech recognition: the words
+// appear in the bar as you speak and are sent after a short pause. Nothing
+// leaves the Mac. If on-device recognition isn't available, Owlbright falls
+// back to its own whisper recorder.
+
+final class Voice {
+    var engine = AVAudioEngine()
+    var recognizer: SFSpeechRecognizer?
+    var request: SFSpeechAudioBufferRecognitionRequest?
+    var task: SFSpeechRecognitionTask?
+    var on = false
+    var text = ""
+    var lastChange = Date()
+    var segmentStart = Date()
+    var timer: Timer?
+    var generation = 0
+    var starting = false
+
+    func unavailable(_ reason: String) {
+        DispatchQueue.main.async {
+            if !self.starting { return }
+            self.starting = false
+            emit("voice_unavailable", ["reason": reason])
+        }
+    }
+
+    func start(locale: String) {
+        if on || starting { return }
+        starting = true
+        bar.setStatus("Starting the microphone…")
+        // If macOS never answers the permission requests, say so instead of
+        // sitting silent, so Owlbright can switch to whisper.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            if self.starting && !self.on {
+                self.unavailable("macOS didn't answer the microphone or speech recognition request")
+            }
+        }
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        let speech = SFSpeechRecognizer.authorizationStatus()
+        if mic == .denied || mic == .restricted {
+            unavailable("microphone permission is off. Turn on Owlbright Pilot in System Settings → Privacy & Security → Microphone")
+            return
+        }
+        if speech == .denied || speech == .restricted {
+            unavailable("speech recognition permission is off. Turn on Owlbright Pilot in System Settings → Privacy & Security → Speech Recognition")
+            return
+        }
+        AVCaptureDevice.requestAccess(for: .audio) { micOK in
+            guard micOK else {
+                self.unavailable("microphone permission is off. Turn on Owlbright Pilot in System Settings → Privacy & Security → Microphone")
+                return
+            }
+            SFSpeechRecognizer.requestAuthorization { status in
+                DispatchQueue.main.async {
+                    guard status == .authorized else {
+                        self.unavailable("speech recognition permission is off. Turn on Owlbright Pilot in System Settings → Privacy & Security → Speech Recognition")
+                        return
+                    }
+                    let loc = locale.isEmpty || locale == "auto" ? Locale.current : Locale(identifier: locale)
+                    guard let r = SFSpeechRecognizer(locale: loc) ?? SFSpeechRecognizer(), r.supportsOnDeviceRecognition else {
+                        self.unavailable("on-device speech recognition isn't available for this language")
+                        return
+                    }
+                    self.recognizer = r
+                    self.begin()
+                }
+            }
+        }
+    }
+
+    func begin() {
+        // A fresh engine each time: one made earlier keeps the old
+        // microphone's format, and installTap throws (and the app crashes)
+        // when the microphone changed meanwhile, AirPods for example.
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        engine = AVAudioEngine()
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            unavailable("no microphone found")
+            return
+        }
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buf, _ in
+            self?.request?.append(buf)
+        }
+        engine.prepare()
+        do { try engine.start() } catch {
+            unavailable("couldn't start the microphone: \(error.localizedDescription)")
+            return
+        }
+        starting = false
+        on = true
+        bar.setStatus(bar.running ? "Listening. Say something to change the plan, or \"stop\"." : "Listening… just say what to do.")
+        newSegment()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.tick() }
+        bar.setListening(true)
+        emit("listening", ["on": true])
+    }
+
+    func newSegment() {
+        task?.cancel()
+        request?.endAudio()
+        generation += 1
+        let gen = generation
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        req.requiresOnDeviceRecognition = true
+        req.taskHint = .dictation
+        if #available(macOS 13.0, *) { req.addsPunctuation = true }
+        request = req
+        text = ""
+        segmentStart = Date()
+        lastChange = Date()
+        task = recognizer?.recognitionTask(with: req) { [weak self] result, error in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                guard gen == self.generation else { return }
+                if let result = result {
+                    let t = result.bestTranscription.formattedString
+                    if t != self.text {
+                        self.text = t
+                        self.lastChange = Date()
+                        bar.setPartial(t)
+                        emit("partial", ["text": t])
+                    }
+                    if result.isFinal { self.finish() }
+                } else if error != nil, self.on {
+                    // The recognizer gives up after long silence; start again.
+                    self.newSegment()
+                }
+            }
+        }
+    }
+
+    func tick() {
+        guard on else { return }
+        let quiet = Date().timeIntervalSince(lastChange)
+        if !text.isEmpty && quiet > 0.9 {
+            finish()
+        } else if text.isEmpty && Date().timeIntervalSince(segmentStart) > 45 {
+            newSegment()
+        }
+    }
+
+    func finish() {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        newSegment()
+        bar.setPartial("")
+        if !t.isEmpty { emit("speech", ["text": t]) }
+    }
+
+    func stop() {
+        guard on else { return }
+        on = false
+        timer?.invalidate()
+        timer = nil
+        generation += 1
+        task?.cancel()
+        request?.endAudio()
+        task = nil
+        request = nil
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        bar.setListening(false)
+        emit("listening", ["on": false])
+    }
+}
+
+var voice: Voice! = nil
+
+// MARK: - Floating command bar
+
+final class BarPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+// Owlbright's colours, shared by the bar, the approval card and the ring.
+enum Owl {
+    static let purple = NSColor(calibratedRed: 0.498, green: 0.435, blue: 0.847, alpha: 1)      // #7f6fd8
+    static let fill = NSColor(calibratedRed: 0.427, green: 0.365, blue: 0.800, alpha: 1)        // #6d5dcc
+    static let soft = NSColor(calibratedRed: 0.725, green: 0.682, blue: 0.941, alpha: 1)        // #b9aef0
+    static let ok = NSColor(calibratedRed: 0.561, green: 0.827, blue: 0.659, alpha: 1)          // #8fd3a8
+    static let dark = NSAppearance(named: .darkAqua)
+}
+
+func owlBackground(radius: CGFloat) -> NSVisualEffectView {
+    let bg = NSVisualEffectView()
+    bg.material = .hudWindow
+    bg.blendingMode = .behindWindow
+    bg.state = .active
+    bg.appearance = Owl.dark
+    bg.wantsLayer = true
+    bg.layer?.cornerRadius = radius
+    bg.layer?.masksToBounds = true
+    bg.layer?.borderWidth = 1
+    bg.layer?.borderColor = NSColor.white.withAlphaComponent(0.10).cgColor
+    return bg
+}
+
+func owlButton(_ title: String, primary: Bool = false, target: AnyObject, action: Selector) -> NSButton {
+    let b = NSButton(title: title, target: target, action: action)
+    b.bezelStyle = .rounded
+    b.controlSize = .large
+    if primary { b.bezelColor = Owl.fill }
+    return b
+}
+
+// One finished or current step in the bar.
+struct BarStep {
+    var text: String
+    var started: Date
+    var took: TimeInterval? = nil
+}
+
+// The floating Pilot bar: sits at the bottom of the screen. Idle, it takes a
+// task; while working it shows the recent steps, what Pilot is doing now, and
+// a Stop button. Typing while it works adds an instruction.
+final class Bar: NSObject, NSTextFieldDelegate {
+    let panel: BarPanel
+    let status = NSTextField(wrappingLabelWithString: "")
+    let stepsBox = NSStackView()
+    let field = NSTextField()
+    let icon = NSImageView()
+    let mic = NSButton(title: "", target: nil, action: nil)
+    var go: NSButton! = nil
+    var stop: NSButton! = nil
+    var steps: [BarStep] = []
+    var anchor: NSPoint? = nil   // bottom-left corner, kept when dragged
+    var placing = false
+    var running = false
+    var listening = false
+    var asking = false
+    let card = AskCard()
+    let width: CGFloat = 620
+
+    override init() {
+        panel = BarPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 72),
+                         styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
+                         backing: .buffered, defer: false)
+        super.init()
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.isMovableByWindowBackground = true
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.appearance = Owl.dark
+
+        let bg = owlBackground(radius: 20)
+
+        stepsBox.orientation = .vertical
+        stepsBox.alignment = .leading
+        stepsBox.spacing = 5
+        stepsBox.isHidden = true
+
+        status.font = .systemFont(ofSize: 13, weight: .medium)
+        status.textColor = .labelColor
+        status.maximumNumberOfLines = 3
+        status.isHidden = true
+
+        icon.image = NSImage(systemSymbolName: "cursorarrow.rays", accessibilityDescription: nil)
+        icon.contentTintColor = Owl.soft
+        icon.symbolConfiguration = .init(pointSize: 16, weight: .semibold)
+        icon.setContentHuggingPriority(.required, for: .horizontal)
+
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 15)
+        field.textColor = .labelColor
+        field.delegate = self
+        field.target = self
+        field.action = #selector(submit)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.cell?.usesSingleLineMode = true
+        field.cell?.lineBreakMode = .byTruncatingTail
+
+        mic.target = self
+        mic.action = #selector(toggleMic)
+        mic.isBordered = false
+        mic.bezelStyle = .regularSquare
+        mic.imagePosition = .imageOnly
+        mic.symbolConfiguration = .init(pointSize: 15, weight: .medium)
+        mic.toolTip = "Listen (⌥Space). Hold ⌥⇧Space to talk."
+        mic.setContentHuggingPriority(.required, for: .horizontal)
+
+        go = owlButton("Go", primary: true, target: self, action: #selector(submit))
+        stop = owlButton("Stop  esc", target: self, action: #selector(stopPressed))
+        stop.toolTip = "Stop Pilot (Esc, or say “stop”)"
+
+        let inputRow = NSStackView(views: [icon, field, mic, go, stop])
+        inputRow.orientation = .horizontal
+        inputRow.alignment = .centerY
+        inputRow.spacing = 10
+
+        let stack = NSStackView(views: [stepsBox, status, inputRow])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 18, bottom: 14, right: 14)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        bg.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: bg.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: bg.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: bg.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bg.bottomAnchor),
+            inputRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
+            status.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
+            stepsBox.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32),
+            field.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
+        ])
+        panel.contentView = bg
+        card.onAnswer = { [weak self] a in self?.answer(a) }
+        // A drag by the user moves the anchor; our own resizes don't.
+        NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in
+            guard let self = self, !self.placing, NSEvent.pressedMouseButtons & 1 == 1 else { return }
+            self.anchor = self.panel.frame.origin
+        }
+        refresh()
+    }
+
+    // Bottom centre of the screen, above the Dock. It grows upwards and stays
+    // where the user dragged it.
+    func place() {
+        guard let screen = NSScreen.main else { return }
+        panel.layoutIfNeeded()
+        let h = max(60, panel.contentView?.fittingSize.height ?? 60)
+        // Auto Layout grows a window down from its top edge, which would push
+        // the bar off the screen. Keep its bottom edge where it was put.
+        if !panel.isVisible || anchor == nil {
+            let vf = screen.visibleFrame
+            anchor = NSPoint(x: vf.midX - width / 2, y: vf.minY + 28)
+        }
+        let a = anchor!
+        placing = true
+        panel.setFrame(NSRect(x: a.x, y: a.y, width: width, height: h), display: true)
+        placing = false
+        if asking { card.place(near: overlay.lastPoint, avoiding: panel.frame) }
+    }
+
+    func show(focus: Bool) {
+        place()
+        panel.orderFrontRegardless()
+        if focus {
+            panel.makeKey()
+            panel.makeFirstResponder(field)
+        }
+    }
+
+    func hide() {
+        if running { return }
+        card.hide()
+        panel.orderOut(nil)
+    }
+
+    // ⌥Space: open the bar and listen, or close it when idle.
+    func summon() {
+        if panel.isVisible && !running && !asking {
+            hide()
+            emit("dismiss")
+        } else {
+            show(focus: true)
+            emit("summon")
+        }
+    }
+
+    func setStatus(_ s: String) {
+        status.stringValue = s
+        status.isHidden = s.isEmpty
+        if panel.isVisible { place() }
+    }
+
+    func setRunning(_ r: Bool) {
+        if r && !running {
+            steps = []
+            renderSteps()
+        }
+        if !r, var last = steps.last, last.took == nil {
+            last.took = Date().timeIntervalSince(last.started)
+            steps[steps.count - 1] = last
+            renderSteps()
+        }
+        running = r
+        refresh()
+        menuBar?.refresh()
+    }
+
+    // A new step started: the one before it is finished.
+    func addStep(_ text: String) {
+        let now = Date()
+        if var last = steps.last, last.took == nil {
+            last.took = now.timeIntervalSince(last.started)
+            steps[steps.count - 1] = last
+        }
+        steps.append(BarStep(text: text, started: now))
+        renderSteps()
+    }
+
+    func renderSteps() {
+        stepsBox.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        // The current step is the status line; list up to four before it.
+        let done = steps.filter { $0.took != nil }.suffix(4)
+        for s in done {
+            let mark = NSTextField(labelWithString: "✓")
+            mark.font = .systemFont(ofSize: 11, weight: .bold)
+            mark.textColor = Owl.ok
+            let text = NSTextField(labelWithString: s.text)
+            text.font = .systemFont(ofSize: 12.5)
+            text.textColor = .secondaryLabelColor
+            text.lineBreakMode = .byTruncatingTail
+            text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            text.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            let took = NSTextField(labelWithString: String(format: "%.1fs", s.took ?? 0))
+            took.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+            took.textColor = .tertiaryLabelColor
+            took.setContentHuggingPriority(.required, for: .horizontal)
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+            let row = NSStackView(views: [mark, text, spacer, took])
+            row.orientation = .horizontal
+            row.spacing = 8
+            stepsBox.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: stepsBox.widthAnchor).isActive = true
+        }
+        stepsBox.isHidden = done.isEmpty
+        if panel.isVisible { place() }
+    }
+
+    func setListening(_ l: Bool) {
+        listening = l
+        refresh()
+    }
+
+    func setPartial(_ t: String) {
+        field.stringValue = t
+        if let editor = field.currentEditor() { editor.selectedRange = NSRange(location: (t as NSString).length, length: 0) }
+    }
+
+    func refresh() {
+        stop.isHidden = !running
+        go.isHidden = running
+        go.keyEquivalent = running ? "" : "\r"
+        mic.image = NSImage(systemSymbolName: listening ? "mic.fill" : "mic", accessibilityDescription: listening ? "Stop listening" : "Listen")
+        mic.contentTintColor = listening ? Owl.purple : .secondaryLabelColor
+        let hint: String
+        if running {
+            hint = listening ? "Listening… say something to change the plan" : "Add an instruction, or say it"
+        } else {
+            hint = listening ? "Listening… just say what to do" : "What should I do? Hold ⌥⇧Space to talk"
+        }
+        field.placeholderAttributedString = NSAttributedString(string: hint, attributes: [
+            .foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 15),
+        ])
+        if panel.isVisible { place() }
+    }
+
+    func ask(_ question: String, app: String) {
+        asking = true
+        show(focus: false)
+        card.show(question, app: app, near: overlay.lastPoint, avoiding: panel.frame)
+        overlay.pulse()
+        NSSound(named: "Tink")?.play()
+        menuBar?.refresh()
+    }
+
+    func endAsk() {
+        asking = false
+        card.hide()
+        overlay.stopPulse()
+        place()
+        menuBar?.refresh()
+    }
+
+    func answer(_ a: String) {
+        endAsk()
+        emit("answer", ["answer": a])
+    }
+
+    @objc func submit() {
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        field.stringValue = ""
+        emit("submit", ["text": text])
+    }
+
+    @objc func toggleMic() { emit("mic_toggle") }
+    @objc func stopPressed() { emit("stop") }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if sel == #selector(NSResponder.cancelOperation(_:)) {
+            escape()
+            return true
+        }
+        if sel == #selector(NSResponder.insertNewline(_:)) && asking && field.stringValue.isEmpty {
+            answer("allow")
+            return true
+        }
+        return false
+    }
+
+    func escape() {
+        if asking { answer("stop"); return }
+        if running { emit("stop"); return }
+        hide()
+        emit("dismiss")
+    }
+}
+
+// The approval card. It sits beside the ring that marks the target, so it
+// never covers what it asks about; with no ring it sits above the bar.
+final class AskCard: NSObject {
+    let panel: BarPanel
+    let title = NSTextField(wrappingLabelWithString: "")
+    let detail = NSTextField(wrappingLabelWithString: "")
+    var inApp: NSButton! = nil
+    var onAnswer: ((String) -> Void)?
+    let width: CGFloat = 380
+
+    override init() {
+        panel = BarPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 180),
+                         styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
+                         backing: .buffered, defer: false)
+        super.init()
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.appearance = Owl.dark
+
+        let bg = owlBackground(radius: 16)
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        title.textColor = .labelColor
+        title.maximumNumberOfLines = 3
+        detail.font = .systemFont(ofSize: 13)
+        detail.textColor = .secondaryLabelColor
+        detail.maximumNumberOfLines = 4
+
+        let allow = owlButton("Allow", primary: true, target: self, action: #selector(allowOnce))
+        allow.keyEquivalent = "\r"
+        inApp = owlButton("Allow in this app", target: self, action: #selector(allowApp))
+        inApp.toolTip = "Don't ask again in this app until the task ends"
+        let all = owlButton("Allow all", target: self, action: #selector(allowAll))
+        all.toolTip = "Don't ask again until the task ends"
+        let skip = owlButton("Skip", target: self, action: #selector(skip))
+        let stop = owlButton("Stop", target: self, action: #selector(stopTask))
+        let row2 = NSStackView(views: [inApp, all])
+        row2.orientation = .horizontal
+        row2.distribution = .fillEqually
+        row2.spacing = 8
+        let row3 = NSStackView(views: [skip, stop])
+        row3.orientation = .horizontal
+        row3.distribution = .fillEqually
+        row3.spacing = 8
+        let hint = NSTextField(labelWithString: "Return allows. Esc stops. Or say “yes” or “no”.")
+        hint.font = .systemFont(ofSize: 11.5)
+        hint.textColor = .tertiaryLabelColor
+
+        let stack = NSStackView(views: [title, detail, allow, row2, row3, hint])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.setCustomSpacing(4, after: title)
+        stack.setCustomSpacing(14, after: detail)
+        stack.edgeInsets = NSEdgeInsets(top: 18, left: 18, bottom: 16, right: 18)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        bg.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: bg.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: bg.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: bg.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bg.bottomAnchor),
+            title.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36),
+            detail.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36),
+            allow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36),
+            row2.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36),
+            row3.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36),
+        ])
+        panel.contentView = bg
+    }
+
+    // "Allow: click “Send”?" reads better as a title and a line.
+    func show(_ question: String, app: String, near point: CGPoint?, avoiding bar: NSRect) {
+        inApp.title = app.isEmpty ? "Allow in this app" : "Allow in \(app)"
+        inApp.isHidden = app.isEmpty
+        inApp.lineBreakMode = .byTruncatingTail
+        var q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.hasPrefix("Allow: ") {
+            q.removeFirst("Allow: ".count)
+            if q.hasSuffix("?") { q.removeLast() }
+            title.stringValue = "Allow this step?"
+            detail.stringValue = q.prefix(1).uppercased() + q.dropFirst()
+            detail.isHidden = false
+        } else {
+            title.stringValue = q
+            detail.isHidden = true
+        }
+        place(near: point, avoiding: bar)
+        panel.orderFrontRegardless()
+        panel.makeKey()
+    }
+
+    func place(near point: CGPoint?, avoiding bar: NSRect) {
+        panel.layoutIfNeeded()
+        let h = max(150, panel.contentView?.fittingSize.height ?? 180)
+        let screen = NSScreen.screens.first { s in point.map { s.frame.contains($0) } ?? false } ?? NSScreen.main
+        guard let vf = screen?.visibleFrame else { return }
+        var f = NSRect(x: bar.midX - width / 2, y: bar.maxY + 12, width: width, height: h)
+        if let p = point {
+            // Beside the ring: right if it fits, else left; centred on it.
+            let gap: CGFloat = 44
+            f.origin.x = p.x + gap + width <= vf.maxX - 12 ? p.x + gap : p.x - gap - width
+            f.origin.y = p.y - h / 2
+        }
+        f.origin.x = min(max(vf.minX + 12, f.origin.x), vf.maxX - width - 12)
+        f.origin.y = min(max(vf.minY + 12, f.origin.y), vf.maxY - h - 12)
+        // Don't sit on the bar.
+        if f.intersects(bar) { f.origin.y = bar.maxY + 12 }
+        panel.setFrame(f, display: true)
+    }
+
+    func hide() { panel.orderOut(nil) }
+
+    @objc func allowOnce() { onAnswer?("allow") }
+    @objc func allowAll() { onAnswer?("allow_all") }
+    @objc func allowApp() { onAnswer?("allow_app") }
+    @objc func skip() { onAnswer?("skip") }
+    @objc func stopTask() { onAnswer?("stop") }
+}
+
+var bar: Bar! = nil
+
+// MARK: - Hot keys (⌥Space opens the bar and listens; hold ⌥⇧Space to talk)
+
+var hotKeyRefs: [EventHotKeyRef?] = []
+
+func installHotKeys() {
+    var types = [
+        EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)),
+        EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased)),
+    ]
+    InstallEventHandler(GetApplicationEventTarget(), { _, event, _ -> OSStatus in
+        guard let event = event else { return noErr }
+        var hk = EventHotKeyID()
+        GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                          nil, MemoryLayout<EventHotKeyID>.size, nil, &hk)
+        let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+        DispatchQueue.main.async {
+            switch (hk.id, pressed) {
+            case (1, true): bar.summon()
+            case (2, true): bar.show(focus: false); emit("talk_down")
+            case (2, false): emit("talk_up")
+            default: break
+            }
+        }
+        return noErr
+    }, types.count, &types, nil, nil)
+    let sig = OSType(0x4F57_4C42) // "OWLB"
+    var ref1: EventHotKeyRef?
+    RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), EventHotKeyID(signature: sig, id: 1),
+                        GetApplicationEventTarget(), 0, &ref1)
+    var ref2: EventHotKeyRef?
+    RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey | shiftKey), EventHotKeyID(signature: sig, id: 2),
+                        GetApplicationEventTarget(), 0, &ref2)
+    hotKeyRefs = [ref1, ref2]
+}
+
+// Esc anywhere stops a running task. Clicks and typing by the user (not by
+// Pilot, whose events are tagged) are reported so Pilot can step aside.
+var lastActive = Date.distantPast
+
+func installMonitors() {
+    // Esc inside Pilot's own windows (the approval card has focus) too.
+    NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { e in
+        if e.keyCode == UInt16(kVK_Escape) && (bar.asking || bar.running) {
+            bar.escape()
+            return nil
+        }
+        return e
+    }
+    NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { e in
+        if let cg = e.cgEvent, cg.getIntegerValueField(.eventSourceUserData) == ownEventTag { return }
+        if e.type == .keyDown && e.keyCode == UInt16(kVK_Escape) {
+            if bar.running || bar.asking { bar.escape() }
+            return
+        }
+        guard bar.running else { return }
+        if Date().timeIntervalSince(lastActive) > 0.4 {
+            lastActive = Date()
+            emit("user_active")
+        }
+    }
+}
+
+// MARK: - Commands
+
+let work = DispatchQueue(label: "owlbright.pilot.work")
+
+func handle(_ req: [String: Any]) {
+    let id = req["id"]
+    let cmd = (req["cmd"] as? String) ?? ""
+    let args = (req["args"] as? [String: Any]) ?? [:]
+    func num(_ k: String) -> Double? { (args[k] as? NSNumber)?.doubleValue }
+
+    switch cmd {
+    // UI commands run on the main thread.
+    case "ui.show", "ui.hide", "ui.status", "ui.step", "ui.running", "ui.ask", "ui.endAsk", "ui.listening", "ui.partial",
+         "ui.mark", "ui.clearMark", "ui.border", "voice.start", "voice.stop":
+        DispatchQueue.main.async {
+            switch cmd {
+            case "ui.show": bar.show(focus: (args["focus"] as? Bool) ?? true)
+            case "ui.hide": bar.hide()
+            case "ui.status": bar.setStatus((args["text"] as? String) ?? "")
+            case "ui.step": bar.addStep((args["text"] as? String) ?? "")
+            case "ui.running": bar.setRunning((args["on"] as? Bool) ?? false)
+            case "ui.ask": bar.ask((args["text"] as? String) ?? "Allow this step?", app: (args["app"] as? String) ?? "")
+            case "ui.endAsk": bar.endAsk()
+            case "ui.listening": bar.setListening((args["on"] as? Bool) ?? false)
+            case "ui.partial": bar.setPartial((args["text"] as? String) ?? "")
+            case "ui.mark":
+                overlay.mark(at: CGPoint(x: num("x") ?? 0, y: num("y") ?? 0),
+                             label: (args["label"] as? String) ?? "", kind: (args["kind"] as? String) ?? "click")
+            case "ui.clearMark": overlay.clear()
+            case "ui.border": overlay.border((args["on"] as? Bool) ?? false)
+            case "voice.start": voice.start(locale: (args["locale"] as? String) ?? "")
+            case "voice.stop": voice.stop()
+            default: break
+            }
+            reply(id, [:])
+        }
+        return
+    case "screenshot":
+        screenshot(args) { r in
+            switch r {
+            case .success(let v): reply(id, v)
+            case .failure(let e): fail(id, e.message)
+            }
+        }
+        return
+    default:
+        break
+    }
+
+    work.async {
+        do {
+            switch cmd {
+            case "ping":
+                reply(id, ["version": 1, "accessibility": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()])
+            case "permissions":
+                let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+                let ax = AXIsProcessTrustedWithOptions(opts)
+                var screen = CGPreflightScreenCaptureAccess()
+                if !screen { screen = CGRequestScreenCaptureAccess() }
+                reply(id, ["accessibility": ax, "screen": screen])
+            case "tree":
+                guard AXIsProcessTrusted() else { throw PilotError("Owlbright Pilot doesn't have Accessibility permission. Turn it on in System Settings → Privacy & Security → Accessibility") }
+                reply(id, try tree(args))
+            case "press":
+                reply(id, try press(Int(num("id") ?? -1)))
+            case "setText":
+                reply(id, try setText(Int(num("id") ?? -1), (args["text"] as? String) ?? ""))
+            case "focus":
+                let el = try element(Int(num("id") ?? -1))
+                AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                reply(id, [:])
+            case "click":
+                guard let x = num("x"), let y = num("y") else { throw PilotError("click needs x and y") }
+                click(at: CGPoint(x: x, y: y), button: (args["button"] as? String) ?? "left", count: Int(num("count") ?? 1))
+                reply(id, [:])
+            case "elementAt":
+                guard let x = num("x"), let y = num("y") else { throw PilotError("elementAt needs x and y") }
+                var el: AXUIElement?
+                if AXUIElementCopyElementAtPosition(systemWide, Float(x), Float(y), &el) == .success, let el = el {
+                    reply(id, describe(el))
+                } else {
+                    reply(id, [:])
+                }
+            case "type":
+                giveFocusBack()
+                try terminalGuard(args)
+                try typeText((args["text"] as? String) ?? "", realKeys: (args["realKeys"] as? Bool) ?? false)
+                reply(id, [:])
+            case "key":
+                giveFocusBack()
+                try terminalGuard(args)
+                try pressKeys((args["keys"] as? String) ?? "")
+                reply(id, [:])
+            case "scroll":
+                var at: CGPoint? = nil
+                if let x = num("x"), let y = num("y") { at = CGPoint(x: x, y: y) }
+                scroll(dx: Int(num("dx") ?? 0), dy: Int(num("dy") ?? 0), at: at)
+                reply(id, [:])
+            case "drag":
+                guard let x1 = num("x1"), let y1 = num("y1"), let x2 = num("x2"), let y2 = num("y2") else { throw PilotError("drag needs x1, y1, x2, y2") }
+                drag(from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2))
+                reply(id, [:])
+            case "hover":
+                guard let x = num("x"), let y = num("y") else { throw PilotError("hover needs x and y") }
+                glide(to: CGPoint(x: x, y: y))
+                reply(id, [:])
+            case "paste":
+                giveFocusBack()
+                try terminalGuard(args)
+                if focusedIsSecure() { throw PilotError("the focused field is a password field. Owlbright never types passwords; ask the user to type it") }
+                let text = (args["text"] as? String) ?? ""
+                guard !text.isEmpty else { throw PilotError("nothing to paste") }
+                // Paste through the clipboard, then put back what was there.
+                var saved: [[NSPasteboard.PasteboardType: Data]] = []
+                DispatchQueue.main.sync {
+                    let pb = NSPasteboard.general
+                    for item in pb.pasteboardItems ?? [] {
+                        var d: [NSPasteboard.PasteboardType: Data] = [:]
+                        for t in item.types { if let v = item.data(forType: t) { d[t] = v } }
+                        saved.append(d)
+                    }
+                    pb.clearContents()
+                    pb.setString(text, forType: .string)
+                }
+                usleep(50_000)
+                try pressKeys("cmd+v")
+                usleep(600_000)
+                DispatchQueue.main.sync {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    let items = saved.map { d -> NSPasteboardItem in
+                        let it = NSPasteboardItem()
+                        for (t, v) in d { it.setData(v, forType: t) }
+                        return it
+                    }
+                    if !items.isEmpty { pb.writeObjects(items) }
+                }
+                reply(id, [:])
+            case "activate":
+                // Bring a running app to the front. macOS can ignore activation
+                // requests from background processes (like `open -a` sent by
+                // Owlbright), so fall back to setting AXFrontmost.
+                let want = ((args["name"] as? String) ?? "").lowercased()
+                let bid = (args["bundleId"] as? String) ?? ""
+                let apps = NSWorkspace.shared.runningApplications.filter { a in
+                    a.activationPolicy == .regular && ((!bid.isEmpty && a.bundleIdentifier == bid) ||
+                        (!want.isEmpty && ((a.localizedName ?? "").lowercased() == want ||
+                            (a.bundleURL?.deletingPathExtension().lastPathComponent ?? "").lowercased() == want)))
+                }
+                guard let target = apps.first else { throw PilotError("that app isn't running") }
+                var ok = false
+                DispatchQueue.main.sync {
+                    target.unhide()
+                    _ = target.activate(options: [.activateAllWindows])
+                }
+                for _ in 0..<8 {
+                    usleep(100_000)
+                    if frontmostApp()?.processIdentifier == target.processIdentifier { ok = true; break }
+                }
+                if !ok && AXIsProcessTrusted() {
+                    let el = AXUIElementCreateApplication(target.processIdentifier)
+                    AXUIElementSetAttributeValue(el, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                    for _ in 0..<8 {
+                        usleep(100_000)
+                        if frontmostApp()?.processIdentifier == target.processIdentifier { ok = true; break }
+                    }
+                }
+                let now = frontmostApp()
+                reply(id, ["ok": ok, "app": target.localizedName ?? "", "front": now?.localizedName ?? ""])
+            case "frontmost":
+                let app = frontmostApp()
+                reply(id, ["app": app?.localizedName ?? "", "bundleId": app?.bundleIdentifier ?? "", "pid": Int(app?.processIdentifier ?? 0),
+                           "file": app?.bundleURL?.deletingPathExtension().lastPathComponent ?? ""])
+            case "menuPick":
+                reply(id, try menuPick((args["path"] as? [String]) ?? []))
+            case "mailDraft", "newNote", "appendNote", "addReminder", "readPage", "addEvent", "fillCells", "formatCells", "filledCells":
+                let src = try scriptFor(cmd, args)
+                var out = ""
+                var failure: Error? = nil
+                DispatchQueue.main.sync {
+                    do { out = try runScript(src) } catch { failure = error }
+                }
+                if let f = failure { throw f }
+                reply(id, ["result": out])
+            case "focused":
+                if let f = attr(systemWide, kAXFocusedUIElementAttribute) {
+                    reply(id, describe(f as! AXUIElement))
+                } else {
+                    reply(id, [:])
+                }
+            case "quit":
+                reply(id, [:])
+                exit(0)
+            default:
+                throw PilotError("unknown command \(cmd)")
+            }
+        } catch let e as PilotError {
+            fail(id, e.message)
+        } catch {
+            fail(id, error.localizedDescription)
+        }
+    }
+}
+
+// MARK: - Menus and scriptable apps
+
+func menuTitle(_ s: String) -> String {
+    s.lowercased().replacingOccurrences(of: "…", with: "").replacingOccurrences(of: "...", with: "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+// menuPick chooses a menu command in the app in front, like
+// ["File", "Export as PDF"], without opening the menus on screen.
+func menuPick(_ path: [String]) throws -> [String: Any] {
+    let want = path.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    guard !want.isEmpty else { throw PilotError("say which menu command, like File > Export") }
+    guard let app = frontmostApp() else { throw PilotError("no app is in front") }
+    let axApp = AXUIElementCreateApplication(app.processIdentifier)
+    guard let barRef = attr(axApp, kAXMenuBarAttribute) else { throw PilotError("\(app.localizedName ?? "This app") has no menu bar") }
+    var current = barRef as! AXUIElement
+    var trail: [String] = []
+    for (i, name) in want.enumerated() {
+        var kids = (attr(current, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+        // A menu bar item or a submenu item holds its menu as its only child.
+        if kids.count == 1, attrString(kids[0], kAXRoleAttribute) == kAXMenuRole as String {
+            kids = (attr(kids[0], kAXChildrenAttribute) as? [AXUIElement]) ?? []
+        }
+        let titled = kids.map { ($0, attrString($0, kAXTitleAttribute)) }.filter { !$0.1.isEmpty }
+        let n = menuTitle(name)
+        guard let hit = titled.first(where: { menuTitle($0.1) == n }) ?? titled.first(where: { menuTitle($0.1).hasPrefix(n) }) else {
+            let where_ = trail.isEmpty ? "the menu bar" : trail.joined(separator: " > ")
+            let names = titled.map { $0.1 }.prefix(40).joined(separator: ", ")
+            throw PilotError("there's no \"\(name)\" in \(where_). It has: \(names)")
+        }
+        trail.append(hit.1)
+        if i == want.count - 1 {
+            if let on = attr(hit.0, kAXEnabledAttribute) as? Bool, !on {
+                throw PilotError("\(trail.joined(separator: " > ")) is greyed out right now")
+            }
+            guard AXUIElementPerformAction(hit.0, kAXPressAction as CFString) == .success else {
+                throw PilotError("couldn't choose \(trail.joined(separator: " > "))")
+            }
+            return ["picked": trail.joined(separator: " > ")]
+        }
+        current = hit.0
+    }
+    return [:]
+}
+
+// AppleScript string literal contents.
+func asText(_ s: String) -> String {
+    s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+}
+
+// cellRef splits "B3" into column 2 and row 3.
+func cellRef(_ s: String) -> (Int, Int)? {
+    let up = s.uppercased().trimmingCharacters(in: .whitespaces)
+    var col = 0, digits = ""
+    for ch in up {
+        if let a = ch.asciiValue, a >= 65, a <= 90, digits.isEmpty { col = col * 26 + Int(a - 64) }
+        else if ch.isNumber { digits.append(ch) }
+        else { return nil }
+    }
+    guard col > 0, let row = Int(digits), row > 0 else { return nil }
+    return (col, row)
+}
+
+func colName(_ c: Int) -> String {
+    var c = c, s = ""
+    while c > 0 { let r = (c - 1) % 26; s = String(UnicodeScalar(65 + r)!) + s; c = (c - 1) / 26 }
+    return s
+}
+
+// fillCellsScript writes a block of values and formulas starting at a cell,
+// in Excel or Numbers, whichever is in front.
+func fillCellsScript(_ start: String, _ rows: [[String]]) throws -> String {
+    guard let (c0, r0) = cellRef(start.isEmpty ? "A1" : start) else { throw PilotError("start should be a cell like A1") }
+    let width = rows.map { $0.count }.max() ?? 0
+    guard !rows.isEmpty, width > 0 else { throw PilotError("give at least one row of cells") }
+    guard rows.count * width <= 2000 else { throw PilotError("that's too many cells for one step; split it up") }
+    let grid = rows.map { $0 + Array(repeating: "", count: width - $0.count) }
+    let end = colName(c0 + width - 1) + String(r0 + rows.count - 1)
+    let range = colName(c0) + String(r0) + ":" + end
+    switch frontmostApp()?.bundleIdentifier ?? "" {
+    case "com.microsoft.Excel":
+        // Setting formula takes plain values too, and Excel reads numbers and dates as it would when typed.
+        let list = "{" + grid.map { "{" + $0.map { "\"" + asText($0) + "\"" }.joined(separator: ", ") + "}" }.joined(separator: ", ") + "}"
+        return "tell application \"Microsoft Excel\"\nif (count of workbooks) = 0 then make new workbook\nset formula of range \"\(range)\" of active sheet to \(list)\nend tell\nreturn \"Filled \(range)\""
+    case "com.apple.iWork.Numbers":
+        var lines = ["tell application \"Numbers\"", "tell table 1 of active sheet of front document"]
+        for (i, row) in grid.enumerated() {
+            for (j, v) in row.enumerated() where !v.isEmpty {
+                let cell = colName(c0 + j) + String(r0 + i)
+                let leadingZero = v.count > 1 && v.hasPrefix("0") && !v.hasPrefix("0.")
+                let lit = Double(v) != nil && !leadingZero ? v : "\"" + asText(v) + "\""
+                lines.append("set value of cell \"\(cell)\" to \(lit)")
+            }
+        }
+        lines += ["end tell", "end tell", "return \"Filled \(range)\""]
+        return lines.joined(separator: "\n")
+    default:
+        throw PilotError("fill_cells works in Microsoft Excel and Numbers; bring one of them to the front first")
+    }
+}
+
+// filledCellsScript counts the cells that already hold something in the
+// range fill_cells would write, and names the document, as "N|name", so
+// Pilot never overwrites someone's data without asking.
+func filledCellsScript(_ start: String, _ rows: [[String]]) throws -> String {
+    guard let (c0, r0) = cellRef(start.isEmpty ? "A1" : start) else { throw PilotError("start should be a cell like A1") }
+    let width = max(rows.map { $0.count }.max() ?? 1, 1)
+    let range = colName(c0) + String(r0) + ":" + colName(c0 + width - 1) + String(r0 + max(rows.count, 1) - 1)
+    switch frontmostApp()?.bundleIdentifier ?? "" {
+    case "com.microsoft.Excel":
+        return """
+        tell application "Microsoft Excel"
+        if (count of workbooks) = 0 then return "0|"
+        set v to value of range "\(range)" of active sheet
+        if class of v is not list then set v to {{v}}
+        set n to 0
+        repeat with r in v
+        set r to contents of r
+        if class of r is not list then set r to {r}
+        repeat with x in r
+        set x to contents of x
+        if x is not missing value and x is not "" then set n to n + 1
+        end repeat
+        end repeat
+        return (n as text) & "|" & (name of active workbook)
+        end tell
+        """
+    case "com.apple.iWork.Numbers":
+        return """
+        tell application "Numbers"
+        if (count of documents) = 0 then return "0|"
+        set n to 0
+        tell table 1 of active sheet of front document
+        repeat with c in cells of range "\(range)"
+        if value of c is not missing value then set n to n + 1
+        end repeat
+        end tell
+        return (n as text) & "|" & (name of front document)
+        end tell
+        """
+    default:
+        throw PilotError("fill_cells works in Microsoft Excel and Numbers")
+    }
+}
+
+// formatCellsScript styles ranges in Excel or Numbers. Go has already checked
+// the ranges and turned colors into [r, g, b].
+func formatCellsScript(_ styles: [[String: Any]]) throws -> String {
+    guard !styles.isEmpty else { throw PilotError("give at least one style") }
+    func rgb(_ v: Any?, scale: Int) -> String? {
+        guard let a = v as? [Any], a.count == 3 else { return nil }
+        let n = a.map { (($0 as? NSNumber)?.intValue ?? 0) * scale }
+        return "{\(n[0]), \(n[1]), \(n[2])}"
+    }
+    let bundle = frontmostApp()?.bundleIdentifier ?? ""
+    var lines: [String] = []
+    var notes: [String] = []
+    switch bundle {
+    case "com.microsoft.Excel":
+        lines.append("tell application \"Microsoft Excel\"")
+        for s in styles {
+            guard let range = s["range"] as? String else { continue }
+            lines.append("set r to range \"\(asText(range))\" of active sheet")
+            if let b = s["bold"] as? Bool { lines.append("set bold of font object of r to \(b)") }
+            if let b = s["italic"] as? Bool { lines.append("set italic of font object of r to \(b)") }
+            if let f = s["font"] as? String { lines.append("set name of font object of r to \"\(asText(f))\"") }
+            if let z = s["size"] as? NSNumber { lines.append("set font size of font object of r to \(z.doubleValue)") }
+            if let c = rgb(s["color"], scale: 1) { lines.append("set color of font object of r to \(c)") }
+            if let c = rgb(s["fill"], scale: 1) { lines.append("set color of interior object of r to \(c)") }
+            if let f = s["numberFormat"] as? String { lines.append("set number format of r to \"\(asText(f))\"") }
+            if let a = s["align"] as? String, ["left", "center", "right"].contains(a) {
+                lines.append("set horizontal alignment of r to horizontal align \(a)")
+            }
+            if let w = s["wrap"] as? Bool { lines.append("set wrap text of r to \(w)") }
+            if (s["autofit"] as? Bool) == true { lines.append("autofit (entire column of r)") }
+        }
+        lines.append("end tell")
+    case "com.apple.iWork.Numbers":
+        lines += ["tell application \"Numbers\"", "tell table 1 of active sheet of front document"]
+        for s in styles {
+            guard let range = s["range"] as? String else { continue }
+            lines.append("set r to range \"\(asText(range))\"")
+            var font = s["font"] as? String
+            if (s["bold"] as? Bool) == true { font = (font ?? "Helvetica Neue") + " Bold" }
+            if let f = font { lines.append("set font name of r to \"\(asText(f))\"") }
+            if let z = s["size"] as? NSNumber { lines.append("set font size of r to \(z.doubleValue)") }
+            if let c = rgb(s["color"], scale: 257) { lines.append("set text color of r to \(c)") }
+            if let c = rgb(s["fill"], scale: 257) { lines.append("set background color of r to \(c)") }
+            if let a = s["align"] as? String, ["left", "center", "right"].contains(a) { lines.append("set alignment of r to \(a)") }
+            if s["numberFormat"] != nil || s["italic"] != nil || s["autofit"] != nil { notes.append("number formats, italics and autofit aren't available in Numbers") }
+        }
+        lines += ["end tell", "end tell"]
+    default:
+        throw PilotError("format_cells works in Microsoft Excel and Numbers; bring one of them to the front first")
+    }
+    let note = notes.isEmpty ? "" : " (" + notes[0] + ")"
+    lines.append("return \"Formatted \(styles.count) range\(styles.count == 1 ? "" : "s")\(asText(note))\"")
+    return lines.joined(separator: "\n")
+}
+
+// Notes bodies are HTML.
+func asHTML(_ s: String) -> String {
+    s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+        .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\n", with: "<br>")
+}
+
+// scriptFor builds the fixed script for one action. The model only fills in
+// text; it never writes AppleScript, and none of these send anything.
+func scriptFor(_ cmd: String, _ args: [String: Any]) throws -> String {
+    func str(_ k: String) -> String { ((args[k] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    switch cmd {
+    case "mailDraft":
+        var lines = ["tell application \"Mail\"",
+                     "set m to make new outgoing message with properties {subject:\"\(asText(str("subject")))\", content:\"\(asText(str("body")))\", visible:true}"]
+        for addr in str("to").split(whereSeparator: { $0 == "," || $0 == ";" }) {
+            let a = addr.trimmingCharacters(in: .whitespaces)
+            if !a.isEmpty {
+                lines.append("tell m to make new to recipient at end of to recipients with properties {address:\"\(asText(a))\"}")
+            }
+        }
+        lines += ["activate", "end tell", "return \"draft\""]
+        return lines.joined(separator: "\n")
+    case "newNote":
+        let title = str("title"), body = str("body")
+        guard !title.isEmpty || !body.isEmpty else { throw PilotError("give the note a title or some text") }
+        let html = "<h1>\(asHTML(title))</h1>\(asHTML(body))"
+        return "tell application \"Notes\"\nmake new note with properties {body:\"\(asText(html))\"}\nend tell\nreturn \"note\""
+    case "appendNote":
+        // Adds a line to the end of the one note with this title. Clicking
+        // into a note and typing missed the body in the test set.
+        let title = str("title"), text = str("text")
+        guard !title.isEmpty, !text.isEmpty else { throw PilotError("give the note's title and the text to add") }
+        let t = asText(title)
+        return """
+        tell application "Notes"
+        set found to (every note whose name is "\(t)")
+        if (count of found) is 0 then set found to (every note whose name contains "\(t)")
+        if (count of found) is 0 then return "none"
+        if (count of found) > 1 then return "many"
+        set n to item 1 of found
+        set body of n to (body of n) & "<div>\(asText(asHTML(text)))</div>"
+        return "ok|" & (name of n)
+        end tell
+        """
+    case "fillCells":
+        return try fillCellsScript(str("start"), (args["rows"] as? [[String]]) ?? [])
+    case "filledCells":
+        return try filledCellsScript(str("start"), (args["rows"] as? [[String]]) ?? [])
+    case "formatCells":
+        return try formatCellsScript((args["styles"] as? [[String: Any]]) ?? [])
+    case "addReminder":
+        let title = str("title")
+        guard !title.isEmpty else { throw PilotError("say what to be reminded of") }
+        var props = "name:\"\(asText(title))\""
+        let notes = str("notes")
+        if !notes.isEmpty { props += ", body:\"\(asText(notes))\"" }
+        return "tell application \"Reminders\"\nmake new reminder with properties {\(props)}\nend tell\nreturn \"reminder\""
+    case "readPage":
+        // The page in front, as text, straight from the browser: much faster
+        // and more complete than reading it off the screen.
+        let bundle = frontmostApp()?.bundleIdentifier ?? ""
+        switch bundle {
+        case "com.apple.Safari", "com.apple.SafariTechnologyPreview":
+            let name = bundle == "com.apple.Safari" ? "Safari" : "Safari Technology Preview"
+            return "tell application \"\(name)\"\nset d to front document\nreturn (URL of d) & linefeed & (name of d) & linefeed & (text of d)\nend tell"
+        case "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac":
+            let name = ["com.google.Chrome": "Google Chrome", "com.brave.Browser": "Brave Browser", "com.microsoft.edgemac": "Microsoft Edge"][bundle]!
+            return "tell application \"\(name)\"\nset t to active tab of front window\nreturn (URL of t) & linefeed & (title of t) & linefeed & (execute t javascript \"document.body.innerText\")\nend tell"
+        default:
+            throw PilotError("read_page works in Safari, Chrome, Brave and Edge. Use look for other apps")
+        }
+    case "addEvent":
+        let title = str("title")
+        guard !title.isEmpty else { throw PilotError("give the event a title") }
+        func num(_ k: String) -> Int { (args[k] as? Int) ?? Int((args[k] as? Double) ?? 0) }
+        let (y, mo, d, h, mi) = (num("year"), num("month"), num("day"), num("hour"), num("minute"))
+        guard y > 2000, (1...12).contains(mo), (1...31).contains(d), (0...23).contains(h), (0...59).contains(mi) else {
+            throw PilotError("give the start as a date and time, like 2026-12-28 15:00")
+        }
+        let minutes = max(5, num("minutes") == 0 ? 60 : num("minutes"))
+        var props = "summary:\"\(asText(title))\", start date:s, end date:(s + \(minutes) * minutes)"
+        let notes = str("notes")
+        if !notes.isEmpty { props += ", description:\"\(asText(notes))\"" }
+        let cal = str("calendar")
+        let target = cal.isEmpty ? "first calendar whose writable is true" : "calendar \"\(asText(cal))\""
+        return """
+        set s to current date
+        set day of s to 1
+        set year of s to \(y)
+        set month of s to \(mo)
+        set day of s to \(d)
+        set hours of s to \(h)
+        set minutes of s to \(mi)
+        set seconds of s to 0
+        tell application "Calendar"
+        tell \(target) to make new event at end of events with properties {\(props)}
+        end tell
+        return "event"
+        """
+    default:
+        throw PilotError("unknown script \(cmd)")
+    }
+}
+
+func runScript(_ src: String) throws -> String {
+    guard let script = NSAppleScript(source: src) else { throw PilotError("couldn't build the script") }
+    var err: NSDictionary?
+    let out = script.executeAndReturnError(&err)
+    if let e = err {
+        let msg = (e[NSAppleScript.errorMessage] as? String) ?? "the script failed"
+        let code = (e[NSAppleScript.errorNumber] as? Int) ?? 0
+        if msg.localizedCaseInsensitiveContains("JavaScript") && msg.localizedCaseInsensitiveContains("Apple Events") {
+            throw PilotError("the browser blocks reading pages. In the browser, turn on View > Developer > Allow JavaScript from Apple Events, or use look")
+        }
+        if code == -1743 {
+            throw PilotError("macOS blocked it. Allow Owlbright Pilot under System Settings > Privacy & Security > Automation")
+        }
+        throw PilotError(msg)
+    }
+    return out.stringValue ?? ""
+}
+
+// MARK: - Menu bar icon
+//
+// Shows whether Pilot is ready, working or waiting for you, and gives a way
+// in that doesn't depend on remembering the hotkey.
+
+final class MenuBarItem: NSObject {
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let menu = NSMenu()
+    let state = NSMenuItem(title: "Pilot is ready", action: nil, keyEquivalent: "")
+    let stopItem = NSMenuItem(title: "Stop", action: nil, keyEquivalent: "")
+
+    override init() {
+        super.init()
+        state.isEnabled = false
+        let open = NSMenuItem(title: "Open Pilot  (⌥Space)", action: #selector(openBar), keyEquivalent: "")
+        open.target = self
+        stopItem.target = self
+        stopItem.action = #selector(stop)
+        let main = NSMenuItem(title: "Open Owlbright", action: #selector(openMain), keyEquivalent: "")
+        main.target = self
+        menu.items = [state, .separator(), open, stopItem, .separator(), main]
+        menu.autoenablesItems = false
+        item.menu = menu
+        refresh()
+    }
+
+    func refresh() {
+        let name: String
+        if bar?.asking == true {
+            state.title = "Pilot needs you"
+            name = "exclamationmark.bubble.fill"
+        } else if bar?.running == true {
+            state.title = "Pilot is working"
+            name = "cursorarrow.motionlines"
+        } else {
+            state.title = "Pilot is ready"
+            name = "cursorarrow.rays"
+        }
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: state.title)
+        img?.isTemplate = true
+        item.button?.image = img
+        item.button?.toolTip = state.title
+        stopItem.isEnabled = bar?.running == true
+    }
+
+    @objc func openBar() {
+        bar.show(focus: true)
+        emit("summon")
+    }
+    @objc func stop() { emit("stop") }
+    @objc func openMain() { emit("open_main") }
+}
+
+var menuBar: MenuBarItem! = nil
+
+// The app the user was working in before Pilot's own bar or approval card
+// took the keyboard. Keys Pilot sends must go there, never to this helper:
+// once, after an approval, a cmd+q meant for Finder reached the helper.
+var lastOtherApp: NSRunningApplication? = nil
+
+// Terminals run whatever is typed into them. Keys bound for one need the
+// user's OK, which Owlbright passes as terminalOK. Checked here, on the app
+// that really gets the keys, because the app's last element list can be
+// stale or be Pilot's own bar.
+let terminalBundleIDs: Set<String> = ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable",
+    "dev.warp.Warp", "org.alacritty", "io.alacritty", "net.kovidgoyal.kitty", "com.github.wez.wezterm", "co.zeit.hyper",
+    "org.tabby", "com.raphaelamorim.rio"]
+let terminalNames: Set<String> = ["terminal", "iterm", "iterm2", "ghostty", "warp", "alacritty", "kitty", "wezterm", "hyper", "tabby", "rio"]
+
+func terminalGuard(_ args: [String: Any]) throws {
+    if (args["terminalOK"] as? Bool) == true { return }
+    guard let a = frontmostApp(), a.processIdentifier != getpid() else { return }
+    let name = a.localizedName ?? ""
+    if terminalBundleIDs.contains(a.bundleIdentifier ?? "") || terminalNames.contains(name.lowercased()) {
+        throw PilotError("TERMINAL: \(name) is a terminal in front; keys there need the user's OK")
+    }
+}
+
+func giveFocusBack() {
+    var active = false
+    var other: NSRunningApplication? = nil
+    DispatchQueue.main.sync {
+        active = NSApp.isActive
+        other = lastOtherApp
+    }
+    guard active, let app = other, !app.isTerminated else { return }
+    _ = app.activate()
+    for _ in 0..<15 { // up to 0.3 s for it to take the keyboard
+        usleep(20_000)
+        var still = true
+        DispatchQueue.main.sync { still = NSApp.isActive }
+        if !still { break }
+    }
+    usleep(80_000)
+}
+
+// MARK: - Main
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+bar = Bar()
+overlay = Overlay()
+voice = Voice()
+menuBar = MenuBarItem()
+installHotKeys()
+installMonitors()
+lastOtherApp = NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0 }
+NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+    if let a = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, a.processIdentifier != getpid() {
+        lastOtherApp = a
+    }
+}
+// Stop when the screen locks: nobody is watching what Pilot does.
+DistributedNotificationCenter.default().addObserver(forName: NSNotification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
+    emit("screen_locked")
+}
+AXUIElementSetMessagingTimeout(systemWide, 1.5)
+
+// Read requests on a background thread; quit when Owlbright goes away.
+Thread.detachNewThread {
+    while let line = readLine(strippingNewline: true) {
+        guard let data = line.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
+        handle(obj)
+    }
+    exit(0)
+}
+
+emit("ready", ["accessibility": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()])
+app.run()
