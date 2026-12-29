@@ -85,6 +85,7 @@ Goal: feel like OpenAI Skydive with an open-weight local model, and with less fr
 - **Recipient fields**: Gmail's To field turns an address into a chip and empties itself, so the typed-text check said the text didn't land and Holo typed the address five times (seen live). `checkTyped` now counts the text as landed when it shows anywhere in the tree, and in To/Cc/Bcc fields (`recipientField`) says an empty field is normal; typing the same thing into the same recipient field again in a task is refused.
 - **Loops**: the last 16 actions are kept for loop detection (8 missed a 4-action cycle in Reminders). Test set tasks stop after 4 minutes.
 - **Helper crash fixes (macOS 27)**: TIS/TSM keyboard layout calls must run on the main thread (`layoutKeys` dispatches; off-main crashed with a libdispatch assertion). Voice makes a fresh AVAudioEngine per session.
+- **End of speech (live voice)**: the helper sends what was heard only when there are no new words and no speech-level sound (12 dB over a tracked noise floor) for 1.6 s, 0.7 s for one-word answers (yes, stop), 2.6 s when the words end mid-thought ("and", "to", a comma); 4 s with no new words sends anyway. A segment the recognizer marks final is kept and joined to the next, not sent. It used to send after 0.9 s without a new partial result, which cut users off mid-sentence. Not yet confirmed on a real Mac.
 - **Focus**: when Pilot's own bar is in front, the helper reads the app the keys will go to (`lastOtherApp`, the one `giveFocusBack` activates), not the bar.
 
 ### Safety rules (keep these)

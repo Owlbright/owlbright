@@ -984,6 +984,14 @@ final class Voice {
     var text = ""
     var lastChange = Date()
     var segmentStart = Date()
+    // Text from earlier recognition segments of the same utterance (the
+    // recognizer can end a segment mid-sentence), and when the microphone
+    // last heard speech-level sound. Ending only on a quiet transcript sent
+    // tasks while the user was still talking: partial results stall for a
+    // second at a time even while words keep coming.
+    var committed = ""
+    var lastSound = Date()
+    var noiseFloor: Float = -60   // audio thread only
     var timer: Timer?
     var generation = 0
     var starting = false
@@ -1055,7 +1063,11 @@ final class Voice {
         }
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buf, _ in
-            self?.request?.append(buf)
+            guard let self = self else { return }
+            self.request?.append(buf)
+            if self.isSpeech(buf) {
+                DispatchQueue.main.async { self.lastSound = Date() }
+            }
         }
         engine.prepare()
         do { try engine.start() } catch {
@@ -1064,6 +1076,8 @@ final class Voice {
         }
         starting = false
         on = true
+        committed = ""
+        lastSound = Date()
         bar.setStatus(bar.running ? "Listening. Say something to change the plan, or \"stop\"." : "Listening… just say what to do.")
         newSegment()
         timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.tick() }
@@ -1094,38 +1108,87 @@ final class Voice {
                     if t != self.text {
                         self.text = t
                         self.lastChange = Date()
-                        bar.setPartial(t)
-                        emit("partial", ["text": t])
+                        bar.setPartial(self.heard)
+                        emit("partial", ["text": self.heard])
                     }
-                    if result.isFinal { self.finish() }
+                    if result.isFinal { self.keepGoing() }
                 } else if error != nil, self.on {
-                    // The recognizer gives up after long silence; start again.
-                    self.newSegment()
+                    // The recognizer gives up after long silence; start again,
+                    // keeping anything it had heard.
+                    self.keepGoing()
                 }
             }
         }
     }
 
+    // isSpeech tells sound from the room's background noise: louder than a
+    // slowly tracked noise floor by 12 dB. Runs on the audio thread.
+    func isSpeech(_ buf: AVAudioPCMBuffer) -> Bool {
+        guard let ch = buf.floatChannelData, buf.frameLength > 0 else { return false }
+        let n = Int(buf.frameLength)
+        var sum: Float = 0
+        for i in 0..<n { let v = ch[0][i]; sum += v * v }
+        let db = 10 * log10(max(sum / Float(n), 1e-10))
+        // Follow quieter levels quickly and louder ones slowly, so speech
+        // doesn't raise the floor but a noisier room does over a few seconds.
+        noiseFloor = db < noiseFloor ? noiseFloor + (db - noiseFloor) * 0.3 : noiseFloor + 0.02
+        return db > max(noiseFloor + 12, -55)
+    }
+
+    var heard: String {
+        [committed, text].filter { !$0.isEmpty }.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // endPause is how long the user must be quiet before what they said is
+    // sent: short for one-word answers (yes, stop), longer when the words so
+    // far end mid-thought ("open Mail and").
+    func endPause(_ t: String) -> TimeInterval {
+        let lower = t.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+        let words = lower.split(separator: " ")
+        let quick: Set<String> = ["yes", "yeah", "yep", "no", "nope", "stop", "allow", "skip", "cancel", "ok", "okay", "allow all", "go ahead", "do it", "don't"]
+        if quick.contains(lower) { return 0.7 }
+        let trailing: Set<String> = ["and", "then", "to", "with", "the", "a", "an", "for", "of", "in", "on", "that", "but", "or", "so", "my", "from", "into", "called", "named", "about", "at", "also", "um", "uh", "like"]
+        if t.hasSuffix(",") || (words.last.map { trailing.contains(String($0)) } ?? false) { return 2.6 }
+        return 1.6
+    }
+
     func tick() {
         guard on else { return }
-        let quiet = Date().timeIntervalSince(lastChange)
-        if !text.isEmpty && quiet > 0.9 {
+        let now = Date()
+        let t = heard
+        // Quiet means no new words AND no speech-level sound.
+        let quiet = min(now.timeIntervalSince(lastChange), now.timeIntervalSince(lastSound))
+        // A noisy room (music, a TV) can keep the sound up; 4 s with no new
+        // words sends anyway.
+        if !t.isEmpty && (quiet > endPause(t) || now.timeIntervalSince(lastChange) > 4) {
             finish()
-        } else if text.isEmpty && Date().timeIntervalSince(segmentStart) > 45 {
+        } else if t.isEmpty && now.timeIntervalSince(segmentStart) > 45 && now.timeIntervalSince(lastSound) > 5 {
             newSegment()
         }
     }
 
     func finish() {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let t = heard
+        committed = ""
         newSegment()
         bar.setPartial("")
         if !t.isEmpty { emit("speech", ["text": t]) }
     }
 
+    // keepGoing starts a new recognition segment without sending: the
+    // recognizer marked a segment final, but the user may still be talking.
+    func keepGoing() {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { committed = [committed, t].filter { !$0.isEmpty }.joined(separator: " ") }
+        newSegment()
+        lastChange = Date()
+        bar.setPartial(heard)
+    }
+
     func stop() {
         guard on else { return }
         on = false
+        committed = ""
         timer?.invalidate()
         timer = nil
         generation += 1
