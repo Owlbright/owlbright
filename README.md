@@ -13,7 +13,8 @@
   <a href="https://owlbright.io">Website</a> ·
   <a href="docs/GUIDE.md">Guide</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
-  <a href="#licence">Licence</a>
+  <a href="#licence">Licence</a> ·
+  <a href="#contact">Contact</a>
 </p>
 
 <p align="center">
@@ -108,6 +109,12 @@ Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIB
 
 ## Licence
 
-Owlbright is open source under the [GNU Affero General Public License 3.0](LICENSE); see [COPYRIGHT](COPYRIGHT). Commercial licences are available from the copyright holder. The Owlbright name and logo are trademarks and are not covered by the licence.
+Owlbright is open source under the [GNU Affero General Public License 3.0](LICENSE); see [COPYRIGHT](COPYRIGHT). Commercial licences are available from the copyright holder: write to [contact@owlbright.io](mailto:contact@owlbright.io). The Owlbright name and logo are trademarks and are not covered by the licence.
 
 Third-party components and models keep their own licences: see [docs/LICENSES.md](docs/LICENSES.md).
+
+## Contact
+
+- Questions, licences and anything else: [contact@owlbright.io](mailto:contact@owlbright.io)
+- Security issues: [security@owlbright.io](mailto:security@owlbright.io), or see [SECURITY.md](SECURITY.md)
+- Bugs and ideas: [GitHub issues](https://github.com/Owlbright/owlbright/issues)

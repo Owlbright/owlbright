@@ -4,11 +4,12 @@ Owlbright reads your screen, clicks and types in your apps, and stores your chat
 
 ## Reporting a vulnerability
 
-Please don't open a public issue. Report it privately on GitHub instead:
+Please don't open a public issue. Report it privately instead, in either of these ways:
 
-1. Go to the repository's **Security** tab.
-2. Click **Report a vulnerability**.
-3. Describe the problem, the steps to reproduce it and the version or commit you tested.
+- **On GitHub:** go to the repository's **Security** tab and click **Report a vulnerability**.
+- **By email:** write to [security@owlbright.io](mailto:security@owlbright.io).
+
+Describe the problem, the steps to reproduce it and the version or commit you tested.
 
 You'll get a reply as soon as possible. Please give us time to release a fix before you share details publicly.
 
