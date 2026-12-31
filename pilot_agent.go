@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -138,6 +139,7 @@ type pilotAgent struct {
 	allowAll  bool
 	allowDocs map[string]bool // the user's spreadsheets they allowed changes to this task
 	termOK    bool            // the user just approved keys for the terminal in front
+	gone      atomic.Bool     // the helper process ended mid-task (crashed or was quit)
 	allowApps map[string]bool // apps the user allowed for the rest of the task
 	obsTime   time.Time
 	pending   []string
@@ -403,7 +405,28 @@ func (g *pilotAgent) waitForQuiet(ctx context.Context) error {
 
 // Run does the task and returns the model's summary. earlier describes
 // the previous task, for follow-ups like "now send it to Sam".
+// errHelperGone ends a task whose helper stopped: without it nothing on the
+// screen can be read or done, and every failed check would otherwise be
+// skipped quietly while the model carried on blind.
+var errHelperGone = errors.New("the Pilot helper stopped in the middle of the task, so it was ended. Start it again")
+
+func helperGoneErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := err.Error()
+	return strings.Contains(m, "the Pilot helper stopped") || strings.Contains(m, "the Pilot helper isn't running")
+}
+
 func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, error) {
+	res, err := g.run(ctx, task, earlier)
+	if g.gone.Load() {
+		return "", errHelperGone
+	}
+	return res, err
+}
+
+func (g *pilotAgent) run(ctx context.Context, task, earlier string) (string, error) {
 	if g.settle == 0 {
 		g.settle = 150 * time.Millisecond
 	}
@@ -452,6 +475,9 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 	for step := 1; ; step++ {
 		if ctx.Err() != nil {
 			return "", errPilotStopped
+		}
+		if g.gone.Load() {
+			return "", errHelperGone
 		}
 		// The step limit is only a backstop: at it, ask instead of failing.
 		if step > limit {

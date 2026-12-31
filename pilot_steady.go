@@ -190,7 +190,7 @@ func (g *pilotAgent) patchRefusal(ctx context.Context, name string, a pilotArgs)
 // spot. It first brings the app in front forward again, since a floating
 // window often goes back behind it.
 func (g *pilotAgent) coveredRefusal(ctx context.Context, name string, a pilotArgs) string {
-	if g.mode == modeDryRun || g.show || g.tree.App == "" {
+	if g.mode == modeDryRun || g.show || g.tree == nil || g.tree.App == "" {
 		return ""
 	}
 	var x, y float64

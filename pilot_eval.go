@@ -17,7 +17,7 @@ import (
 
 // The Pilot test set: real tasks run on this Mac, each checked afterwards,
 // so changes to Pilot can be measured (success, time, steps, approvals).
-// It uses a folder on the Desktop and notes, reminders and a Mail draft
+// It uses a folder in the home folder and notes, reminders and a Mail draft
 // whose names start with "Owlbright test", and removes them afterwards.
 // Nothing is sent. Pilot still asks before risky steps, so stay nearby.
 
@@ -67,11 +67,13 @@ const evalPrefix = "Owlbright test"
 
 func evalDir() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Desktop", "Owlbright Test")
+	// Not the Desktop: macOS and security software such as Bitdefender
+	// Safe Files guard it, and a refused write stopped the whole run.
+	return filepath.Join(home, "Owlbright Test")
 }
 
 func pilotEvalTasks() []PilotEvalTask {
-	d := "the Owlbright Test folder on the Desktop"
+	d := "the Owlbright Test folder in the home folder"
 	tasks := []PilotEvalTask{
 		{ID: "calc-open", Name: "Open an app", Task: "Open Calculator", check: evalCheck{Kind: "app", Arg: "Calculator"}},
 		{ID: "safari-url", Name: "Open a web page", Task: "Open example.com in Safari", check: evalCheck{Kind: "script", Arg: `tell application "Safari" to return URL of front document`, Want: "example.com"}},
@@ -377,6 +379,9 @@ func (a *App) RunPilotEval(ids []string) error {
 			cleanupEval(ctx)
 		}
 		_ = cleanEvalDir(dir)
+		if a.ctx != nil {
+			runtime.Show(a.ctx) // hidden above; bring it back with the results
+		}
 		run.Running = false
 		_ = a.store.WriteData(a.evalPath(run.ID), run)
 		a.emit("pilot:eval", run)

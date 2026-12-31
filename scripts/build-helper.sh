@@ -23,6 +23,10 @@ if [ "$SHORT" != "1.0" ]; then
   plutil -replace CFBundleShortVersionString -string "$SHORT" "$HELPER/Contents/Info.plist"
 fi
 cp build/darwin/iconfile.icns "$HELPER/Contents/Resources/iconfile.icns" 2>/dev/null || true
+# Top-level code runs in order and app.run() never returns: a global declared
+# after it is never set, and using it crashes the helper.
+late=$(awk '/^app\.run\(\)/{after=1; next} after && /^(let|var) /' pilot/pilot.swift)
+if [ -n "$late" ]; then echo "Pilot helper: move these globals above app.run():" >&2; echo "$late" >&2; exit 1; fi
 xcrun swiftc -O pilot/pilot.swift -o "$HELPER/Contents/MacOS/Owlbright Pilot"
 # Check the parts that need no screen or microphone (end of speech, secret
 # fields, change detection). A failure stops the build.

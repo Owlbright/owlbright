@@ -127,6 +127,7 @@ func TestPilotStudy(t *testing.T) {
 	once := func(s studyScreen, round int) trial {
 		io := &fakePilotIO{tree: s.Tree}
 		var first oaToolCall
+		var said string
 		var ms int64
 		g := &pilotAgent{
 			io: io, cfg: cfg, shotPath: filepath.Join(t.TempDir(), "s.jpg"), settle: time.Millisecond, selfID: selfBundleID,
@@ -159,6 +160,8 @@ func TestPilotStudy(t *testing.T) {
 			}
 			if c, ok := firstCall(turn); ok {
 				first = c
+			} else {
+				said = stripThink(turn.Content)
 			}
 			return turn, errStudyDone
 		}
@@ -167,8 +170,15 @@ func TestPilotStudy(t *testing.T) {
 		_, err := g.Run(ctx, s.Task, "")
 		tr := trial{screen: s.Name, round: round, tool: first.Function.Name, args: first.Function.Arguments, ms: ms}
 		tr.hit = first.Function.Name != "" && s.hit(first)
-		if first.Function.Name == "" && err != nil {
-			tr.err = err.Error()
+		if first.Function.Name == "" {
+			switch {
+			case said != "":
+				tr.err = "no tool call, said: " + clipText(said, 80)
+			case err != nil && !errors.Is(err, errStudyDone):
+				tr.err = err.Error()
+			default:
+				tr.err = "no tool call"
+			}
 		}
 		return tr
 	}

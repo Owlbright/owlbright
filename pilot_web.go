@@ -326,6 +326,9 @@ func (t *terminalGate) Call(ctx context.Context, cmd string, args map[string]any
 		args = a2
 	}
 	raw, err := t.inner.Call(ctx, cmd, args)
+	if helperGoneErr(err) {
+		t.g.gone.Store(true)
+	}
 	if err == nil || !strings.Contains(err.Error(), "TERMINAL:") {
 		return raw, err
 	}

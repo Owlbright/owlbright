@@ -3311,6 +3311,12 @@ Thread.detachNewThread {
     exit(0)
 }
 
+// Top-level code runs in order and app.run() never returns, so every global
+// must be set before it (scripts/build-helper.sh checks this). A global
+// declared below it stayed zeroed and crashed the helper.
+let steady = Steady()
+var permHelp: PermHelp! = nil
+
 emit("ready", ["accessibility": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()])
 app.run()
 
@@ -3392,7 +3398,6 @@ final class Steady {
     }
 }
 
-let steady = Steady()
 
 func handleSteady(_ id: Any?, _ cmd: String, _ args: [String: Any]) -> Bool {
     func num(_ k: String) -> Double? { (args[k] as? NSNumber)?.doubleValue }
@@ -3718,7 +3723,6 @@ final class PermHelp: NSObject {
     }
 }
 
-var permHelp: PermHelp! = nil
 
 // --selftest checks the parts that don't need a screen or a microphone.
 func runSelfTest() -> Never {

@@ -30,7 +30,7 @@ end tell`}
 const evalBookTag = "OWLBOOK:"
 
 func webEvalTasks() []PilotEvalTask {
-	d := "the Owlbright Test folder on the Desktop"
+	d := "the Owlbright Test folder in the home folder"
 	return []PilotEvalTask{
 		// A form field whose page keeps its own copy of the value (as React does).
 		{ID: "web-form", Name: "Fill a web form", needs: "Google Chrome",
