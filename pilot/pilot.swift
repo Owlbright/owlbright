@@ -3401,8 +3401,13 @@ final class Steady {
         }
         let config = SCStreamConfiguration()
         config.sourceRect = CGRect(x: rect.minX - bounds.minX, y: rect.minY - bounds.minY, width: rect.width, height: rect.height)
-        config.width = 384
-        config.height = max(8, Int(384 * rect.height / max(rect.width, 1)))
+        // About 3 points per pixel whatever the display: a fixed 384 pixels
+        // was 13 points per pixel on a 5120-point ultrawide, and a changed
+        // tab title vanished (a click that worked was reported as doing
+        // nothing, and the model clicked again until it was stopped).
+        let w = Int(min(1800, max(384, rect.width / 3)))
+        config.width = w
+        config.height = max(8, Int(Double(w) * rect.height / max(rect.width, 1)))
         config.showsCursor = false
         let img = try await SCScreenshotManager.captureImage(contentFilter: captureFilter(content, display, args), configuration: config)
         var t = Thumb.make(img, cols: 48, rows: max(4, Int(48 * rect.height / max(rect.width, 1))))
