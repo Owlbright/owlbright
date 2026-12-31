@@ -81,6 +81,8 @@ type helperEvent struct {
 	// Live mode microphone chunks ("audio" events): base64 PCM and its rate.
 	PCM  string `json:"pcm"`
 	Rate int    `json:"rate"`
+	// Wav is a recording of a finished utterance, for the careful whisper pass.
+	Wav string `json:"wav"`
 }
 
 type helperReply struct {
@@ -382,6 +384,8 @@ type pilotManager struct {
 	testRun    bool      // the running task is from the test set
 	askApp     string    // app named in the next approval
 	askingApp  string    // app named in the approval on screen
+	askRect    []int     // screen rectangle the next approval is about
+	askLabel   string    // name of the control it is about
 }
 
 func (a *App) pilotState() PilotState {
@@ -607,7 +611,7 @@ func (a *App) onPilotEvent(ev helperEvent) {
 		m.mu.Lock()
 		m.heardAt = time.Now()
 		m.mu.Unlock()
-		a.pilotSpeech(ev.Text)
+		a.pilotSpeechEvent(ev.Text, ev.Wav)
 	case "partial":
 		m.mu.Lock()
 		m.heardAt = time.Now()
@@ -691,7 +695,7 @@ func (a *App) pilotListen(on bool) {
 		return
 	}
 	if on {
-		h.ui("voice.start", map[string]any{"locale": a.GetSettings().Voice.Language})
+		h.ui("voice.start", map[string]any{"locale": a.GetSettings().Voice.Language, "record": a.wantWhisperRecording()})
 		go a.pilotIdleMic()
 	} else {
 		h.ui("voice.stop", nil)
@@ -921,7 +925,8 @@ func (a *App) pilotWait(ctx context.Context, kind, prompt string) (string, error
 	m.mu.Lock()
 	m.waiting, m.prompt = kind, prompt
 	ch, h, app := m.answers, m.helper, m.askApp
-	m.askApp, m.askingApp = "", app
+	rect, label := m.askRect, m.askLabel
+	m.askApp, m.askingApp, m.askRect, m.askLabel = "", app, nil, ""
 	// Drop a stale answer.
 	select {
 	case <-ch:
@@ -931,7 +936,7 @@ func (a *App) pilotWait(ctx context.Context, kind, prompt string) (string, error
 	if h != nil {
 		if kind == "approve" {
 			h.ui("ui.status", map[string]any{"text": "Waiting for your OK"})
-			h.ui("ui.ask", map[string]any{"text": prompt, "app": app})
+			h.ui("ui.ask", approvalCardArgs(prompt, app, rect, label, a.GetSettings().Pilot))
 		} else {
 			h.ui("ui.status", map[string]any{"text": prompt + "\nType your answer below (or hold ⌥⇧Space to say it)."})
 			h.ui("ui.show", map[string]any{"focus": true})
@@ -947,9 +952,19 @@ func (a *App) pilotWait(ctx context.Context, kind, prompt string) (string, error
 		}
 		a.pilotChanged()
 	}()
+	var timeout <-chan time.Time
+	if secs := a.GetSettings().Pilot.ApprovalTimeoutSec; kind == "approve" && secs > 0 {
+		t := time.NewTimer(time.Duration(secs) * time.Second)
+		defer t.Stop()
+		timeout = t.C
+	}
 	select {
 	case ans := <-ch:
 		return ans, nil
+	case <-timeout:
+		// Nobody answered: the step is skipped, never allowed.
+		a.pilotLog(PilotEvent{Kind: "status", Text: "No answer in time, so I skipped that step."})
+		return "skip", nil
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
@@ -1129,6 +1144,13 @@ func (a *App) runPilot(ctx context.Context, cfg PilotConfig, task, earlier strin
 		selfID:   selfBundleID,
 		shotPath: shot,
 	}
+	agent.approve = func(ctx context.Context, q, app string) (string, error) {
+		m.mu.Lock()
+		m.askRect, m.askLabel = agent.askRect, agent.askLabel
+		m.mu.Unlock()
+		return a.pilotApprove(ctx, q, app)
+	}
+	agent.ground = a.pilotGround(cfg, ep)
 	m.mu.Lock()
 	agent.spoken = m.voiceTask
 	m.mu.Unlock()

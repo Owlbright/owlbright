@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { cloudCompany, isCLI, isCloud, type LiveConfig, type LiveState, type PilotConfig, type Settings } from "../types";
 import { api, onEvent } from "../api";
+import PilotPrivacySettings from "./PilotPrivacySettings";
 
 interface Props {
   settings: Settings;
@@ -139,6 +140,7 @@ export default function PilotSettings({ settings, cfg, onChange }: Props) {
       </div>
 
       <LiveSettings live={cfg.live} onChange={(live, commit) => set({ live }, commit)} />
+      <PilotPrivacySettings settings={settings} cfg={cfg} set={set} />
 
       <div className="field-label">Speed and limits</div>
       <div className="row">

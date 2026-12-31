@@ -344,6 +344,21 @@ type PilotConfig struct {
 	NeverApps []string `json:"neverApps"`
 	// ReadAloud speaks the result when a task ends.
 	ReadAloud bool `json:"readAloud"`
+	// GroundEndpointID and GroundModel pick a small vision model that finds
+	// where to click from a description (click_described). Empty model: off.
+	GroundEndpointID string `json:"groundEndpointId,omitempty"`
+	GroundModel      string `json:"groundModel,omitempty"`
+	// ApprovalTimeoutSec cancels an unanswered approval after this many
+	// seconds (the action is skipped, never allowed). 0 waits for an answer.
+	ApprovalTimeoutSec int `json:"approvalTimeoutSec,omitempty"`
+	// HiddenApps (names or bundle IDs) are left out of screenshots and their
+	// elements are never read or acted on.
+	HiddenApps []string `json:"hiddenApps,omitempty"`
+	// PrivateApp, when set, is the only app Pilot sees and works in.
+	PrivateApp string `json:"privateApp,omitempty"`
+	// NoWhisperPass turns off the second, careful whisper pass over a spoken
+	// task (on when whisper is set up).
+	NoWhisperPass bool `json:"noWhisperPass,omitempty"`
 	// Recipes are saved tasks you can run again in one click.
 	Recipes []PilotRecipe `json:"recipes"`
 	// Live is Live mode (live.go): off until the user turns it on.

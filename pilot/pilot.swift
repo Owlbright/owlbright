@@ -18,6 +18,7 @@ import Carbon.HIToolbox
 import Cocoa
 import ScreenCaptureKit
 import Speech
+import Vision
 
 setvbuf(stdout, nil, _IOLBF, 0)
 
@@ -225,6 +226,7 @@ func otherPrompts(excluding pid: pid_t) -> [String] {
 // returns the elements worth acting on, numbered.
 func tree(_ args: [String: Any]) throws -> [String: Any] {
     guard let app = frontmostApp() else { throw PilotError("no app is in front") }
+    if let hidden = hiddenTree(app, args) { return hidden }
     let maxNodes = (args["maxNodes"] as? Int) ?? 160
     let pid = app.processIdentifier
     let appEl = AXUIElementCreateApplication(pid)
@@ -765,8 +767,7 @@ func screenshot(_ args: [String: Any], _ done: @escaping (Result<[String: Any], 
                 done(.failure(PilotError("no display to capture")))
                 return
             }
-            let mine = content.windows.filter { $0.owningApplication?.processID == getpid() }
-            let filter = SCContentFilter(display: display, excludingWindows: mine)
+            let filter = captureFilter(content, display, args)
             let config = SCStreamConfiguration()
             let w = min(maxWidth, Int(bounds.width * 2))
             config.width = w
@@ -995,6 +996,9 @@ final class Voice {
     var timer: Timer?
     var generation = 0
     var starting = false
+    // The audio of the current utterance, for a careful second pass with
+    // whisper in Owlbright (only when it asks for it).
+    let recorder = UtteranceRecorder()
 
     func unavailable(_ reason: String) {
         DispatchQueue.main.async {
@@ -1004,9 +1008,10 @@ final class Voice {
         }
     }
 
-    func start(locale: String) {
+    func start(locale: String, record: Bool = false) {
         if on || starting { return }
         starting = true
+        recorder.enabled = record
         bar.setStatus("Starting the microphone…")
         // If macOS never answers the permission requests, say so instead of
         // sitting silent, so Owlbright can switch to whisper.
@@ -1065,6 +1070,7 @@ final class Voice {
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buf, _ in
             guard let self = self else { return }
             self.request?.append(buf)
+            self.recorder.append(buf)
             if self.isSpeech(buf) {
                 DispatchQueue.main.async { self.lastSound = Date() }
             }
@@ -1077,6 +1083,7 @@ final class Voice {
         starting = false
         on = true
         committed = ""
+        recorder.reset()
         lastSound = Date()
         bar.setStatus(bar.running ? "Listening. Say something to change the plan, or \"stop\"." : "Listening… just say what to do.")
         newSegment()
@@ -1147,7 +1154,9 @@ final class Voice {
         let words = lower.split(separator: " ")
         let quick: Set<String> = ["yes", "yeah", "yep", "no", "nope", "stop", "allow", "skip", "cancel", "ok", "okay", "allow all", "go ahead", "do it", "don't"]
         if quick.contains(lower) { return 0.7 }
-        let trailing: Set<String> = ["and", "then", "to", "with", "the", "a", "an", "for", "of", "in", "on", "that", "but", "or", "so", "my", "from", "into", "called", "named", "about", "at", "also", "um", "uh", "like"]
+        let trailing: Set<String> = ["and", "then", "to", "with", "the", "a", "an", "for", "of", "in", "on", "that", "but", "or", "so", "my", "from", "into", "called", "named", "about", "at", "also", "um", "uh", "like",
+                                    // corrections: "open Calculator, no wait, TextEdit" is one request
+                                    "wait", "actually", "mean", "instead", "sorry", "no"]
         if t.hasSuffix(",") || (words.last.map { trailing.contains(String($0)) } ?? false) { return 2.6 }
         return 1.6
     }
@@ -1165,6 +1174,8 @@ final class Voice {
         } else if t.isEmpty && now.timeIntervalSince(segmentStart) > 45 && now.timeIntervalSince(lastSound) > 5 {
             newSegment()
         }
+        // Keep only the last moments of silence before someone speaks.
+        if t.isEmpty && now.timeIntervalSince(lastSound) > 2 { recorder.keepLast(seconds: 1.5) }
     }
 
     func finish() {
@@ -1172,7 +1183,10 @@ final class Voice {
         committed = ""
         newSegment()
         bar.setPartial("")
-        if !t.isEmpty { emit("speech", ["text": t]) }
+        if t.isEmpty { recorder.reset(); return }
+        var ev: [String: Any] = ["text": t]
+        if let wav = recorder.write() { ev["wav"] = wav }
+        emit("speech", ev)
     }
 
     // keepGoing starts a new recognition segment without sending: the
@@ -1494,10 +1508,11 @@ final class Bar: NSObject, NSTextFieldDelegate {
         if panel.isVisible { place() }
     }
 
-    func ask(_ question: String, app: String) {
+    func ask(_ question: String, app: String, extra: [String: Any] = [:]) {
         asking = true
         show(focus: false)
         card.show(question, app: app, near: overlay.lastPoint, avoiding: panel.frame)
+        askExtras(extra)
         overlay.pulse()
         NSSound(named: "Tink")?.play()
         menuBar?.refresh()
@@ -1505,6 +1520,7 @@ final class Bar: NSObject, NSTextFieldDelegate {
 
     func endAsk() {
         asking = false
+        askExtrasEnd()
         card.hide()
         overlay.stopPulse()
         place()
@@ -1527,6 +1543,7 @@ final class Bar: NSObject, NSTextFieldDelegate {
     @objc func stopPressed() { emit("stop") }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if voiceKey(sel) { return true }
         if sel == #selector(NSResponder.cancelOperation(_:)) {
             escape()
             return true
@@ -1713,6 +1730,7 @@ var lastActive = Date.distantPast
 func installMonitors() {
     // Esc inside Pilot's own windows (the approval card has focus) too.
     NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { e in
+        if voiceKeyDown(e.keyCode) { return nil }
         if e.keyCode == UInt16(kVK_Escape) && (bar.asking || bar.running) {
             bar.escape()
             return nil
@@ -1743,6 +1761,7 @@ func handle(_ req: [String: Any]) {
     let args = (req["args"] as? [String: Any]) ?? [:]
     func num(_ k: String) -> Double? { (args[k] as? NSNumber)?.doubleValue }
 
+    if handleEyes(id, cmd, args) { return }
     switch cmd {
     // UI commands run on the main thread.
     case "ui.show", "ui.hide", "ui.status", "ui.step", "ui.running", "ui.ask", "ui.endAsk", "ui.listening", "ui.partial",
@@ -1754,7 +1773,7 @@ func handle(_ req: [String: Any]) {
             case "ui.status": bar.setStatus((args["text"] as? String) ?? "")
             case "ui.step": bar.addStep((args["text"] as? String) ?? "")
             case "ui.running": bar.setRunning((args["on"] as? Bool) ?? false)
-            case "ui.ask": bar.ask((args["text"] as? String) ?? "Allow this step?", app: (args["app"] as? String) ?? "")
+            case "ui.ask": bar.ask((args["text"] as? String) ?? "Allow this step?", app: (args["app"] as? String) ?? "", extra: args)
             case "ui.endAsk": bar.endAsk()
             case "ui.listening": bar.setListening((args["on"] as? Bool) ?? false)
             case "ui.partial": bar.setPartial((args["text"] as? String) ?? "")
@@ -1763,7 +1782,7 @@ func handle(_ req: [String: Any]) {
                              label: (args["label"] as? String) ?? "", kind: (args["kind"] as? String) ?? "click")
             case "ui.clearMark": overlay.clear()
             case "ui.border": overlay.border((args["on"] as? Bool) ?? false)
-            case "voice.start": voice.start(locale: (args["locale"] as? String) ?? "")
+            case "voice.start": voice.start(locale: (args["locale"] as? String) ?? "", record: (args["record"] as? Bool) ?? false)
             case "voice.stop": voice.stop()
             default: break
             }
@@ -2319,6 +2338,474 @@ final class MenuBarItem: NSObject {
 }
 
 var menuBar: MenuBarItem! = nil
+
+// MARK: - Privacy, text recognition, number badges, approval pictures
+//
+// Owlbright sends privacy settings with each request: hideApps (names or
+// bundle IDs left out of every capture and never read) and onlyApp (private
+// mode: only that app's windows are captured and read).
+
+func appNameMatches(_ have: String, _ want: String) -> Bool {
+    let h = have.lowercased(), w = want.lowercased()
+    return !h.isEmpty && !w.isEmpty && (h == w || h.hasSuffix(" " + w) || w.hasSuffix(" " + h))
+}
+
+func appInList(_ list: [String], name: String, bundle: String) -> Bool {
+    for raw in list {
+        var n = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        if n.hasSuffix(".app") { n.removeLast(4) }
+        if n.isEmpty { continue }
+        if !bundle.isEmpty && n == bundle.lowercased() { return true }
+        if appNameMatches(name, n) { return true }
+    }
+    return false
+}
+
+func privacyLists(_ args: [String: Any]) -> (hide: [String], only: String) {
+    ((args["hideApps"] as? [String]) ?? [], ((args["onlyApp"] as? String) ?? "").trimmingCharacters(in: .whitespaces))
+}
+
+func appIsHidden(name: String, bundle: String, _ args: [String: Any]) -> Bool {
+    let (hide, only) = privacyLists(args)
+    if !hide.isEmpty && appInList(hide, name: name, bundle: bundle) { return true }
+    if !only.isEmpty && !appInList([only], name: name, bundle: bundle) { return true }
+    return false
+}
+
+// hiddenTree answers a tree request for a hidden app without reading it.
+func hiddenTree(_ app: NSRunningApplication, _ args: [String: Any]) -> [String: Any]? {
+    guard appIsHidden(name: app.localizedName ?? "", bundle: app.bundleIdentifier ?? "", args) else { return nil }
+    elementsLock.lock()
+    lastElements = []
+    elementsLock.unlock()
+    return ["app": app.localizedName ?? "", "bundleId": app.bundleIdentifier ?? "", "pid": Int(app.processIdentifier),
+            "hidden": true, "window": "", "nodes": [Any](), "truncated": false, "secureInput": IsSecureEventInputEnabled()]
+}
+
+// captureFilter leaves out Pilot's own windows and hidden apps, or in
+// private mode captures only the private app's windows (the rest is black).
+func captureFilter(_ content: SCShareableContent, _ display: SCDisplay, _ args: [String: Any]) -> SCContentFilter {
+    let (hide, only) = privacyLists(args)
+    if !only.isEmpty {
+        let wins = content.windows.filter { w in
+            guard let a = w.owningApplication, a.processID != getpid() else { return false }
+            return appInList([only], name: a.applicationName, bundle: a.bundleIdentifier)
+        }
+        return SCContentFilter(display: display, including: wins)
+    }
+    let out = content.windows.filter { w in
+        guard let a = w.owningApplication else { return false }
+        if a.processID == getpid() { return true }
+        return !hide.isEmpty && appInList(hide, name: a.applicationName, bundle: a.bundleIdentifier)
+    }
+    return SCContentFilter(display: display, excludingWindows: out)
+}
+
+// captureRegion grabs part of the screen (rect in screen points) as an
+// image, at up to `scale` pixels per point.
+func captureRegion(_ rect: CGRect, scale: CGFloat, args: [String: Any], _ done: @escaping (Result<(CGImage, CGRect), PilotError>) -> Void) {
+    guard CGPreflightScreenCaptureAccess() else {
+        done(.failure(PilotError("Owlbright Pilot doesn't have Screen Recording permission")))
+        return
+    }
+    let displayID = displayFor(point: center(rect))
+    let bounds = CGDisplayBounds(displayID)
+    let region = rect.intersection(bounds)
+    guard !region.isNull, region.width >= 4, region.height >= 4 else {
+        done(.failure(PilotError("that part of the screen isn't on a display")))
+        return
+    }
+    Task {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
+                done(.failure(PilotError("no display to capture")))
+                return
+            }
+            let config = SCStreamConfiguration()
+            config.sourceRect = CGRect(x: region.minX - bounds.minX, y: region.minY - bounds.minY, width: region.width, height: region.height)
+            let s = min(scale, 3000 / region.width, 3000 / region.height)
+            config.width = max(4, Int(region.width * s))
+            config.height = max(4, Int(region.height * s))
+            config.showsCursor = false
+            let image = try await SCScreenshotManager.captureImage(contentFilter: captureFilter(content, display, args), configuration: config)
+            done(.success((image, region)))
+        } catch {
+            done(.failure(PilotError("capture failed: \(error.localizedDescription)")))
+        }
+    }
+}
+
+// ocr reads the text in the front window (or args["rect"]) with Apple
+// Vision, on this Mac. Boxes come back in screen points.
+func ocr(_ args: [String: Any], _ done: @escaping (Result<[String: Any], PilotError>) -> Void) {
+    var region = CGDisplayBounds(CGMainDisplayID())
+    if let r = args["rect"] as? [NSNumber], r.count == 4 {
+        region = CGRect(x: r[0].doubleValue, y: r[1].doubleValue, width: r[2].doubleValue, height: r[3].doubleValue)
+    } else if AXIsProcessTrusted(), let app = frontmostApp() {
+        let appEl = AXUIElementCreateApplication(app.processIdentifier)
+        if let w = attr(appEl, kAXFocusedWindowAttribute), let f = frameOf(w as! AXUIElement), f.width > 20, f.height > 20 {
+            region = f
+        } else {
+            region = CGDisplayBounds(displayFor(point: region.origin))
+        }
+    }
+    captureRegion(region, scale: 2, args: args) { r in
+        switch r {
+        case .failure(let e): done(.failure(e))
+        case .success(let (image, area)):
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .accurate
+            req.usesLanguageCorrection = true
+            if #available(macOS 13.0, *) { req.automaticallyDetectsLanguage = true }
+            do {
+                try VNImageRequestHandler(cgImage: image, options: [:]).perform([req])
+            } catch {
+                done(.failure(PilotError("text recognition failed: \(error.localizedDescription)")))
+                return
+            }
+            var items: [[String: Any]] = []
+            for obs in req.results ?? [] {
+                guard let c = obs.topCandidates(1).first else { continue }
+                let bb = obs.boundingBox // normalized, origin at the bottom left
+                let x = area.minX + bb.minX * area.width
+                let y = area.minY + (1 - bb.maxY) * area.height
+                items.append(["text": c.string, "conf": Double(c.confidence),
+                              "frame": [Int(x.rounded()), Int(y.rounded()), Int((bb.width * area.width).rounded()), Int((bb.height * area.height).rounded())]])
+            }
+            items.sort {
+                let a = $0["frame"] as! [Int], b = $1["frame"] as! [Int]
+                return abs(a[1] - b[1]) > 6 ? a[1] < b[1] : a[0] < b[0]
+            }
+            done(.success(["items": items, "rect": [Int(area.minX), Int(area.minY), Int(area.width), Int(area.height)]]))
+        }
+    }
+}
+
+// ownerAt names the app whose window is under a point (top-most first).
+func ownerAt(_ p: CGPoint) -> [String: Any] {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [:] }
+    for w in list {
+        guard let pid = w[kCGWindowOwnerPID as String] as? Int32, pid != getpid() else { continue }
+        let layer = (w[kCGWindowLayer as String] as? Int) ?? 0
+        let alpha = (w[kCGWindowAlpha as String] as? Double) ?? 1
+        if layer >= 24 || alpha <= 0.01 { continue } // menu bar, status items, invisible windows
+        guard let bd = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: bd), r.contains(p) else { continue }
+        let app = NSRunningApplication(processIdentifier: pid)
+        return ["app": app?.localizedName ?? (w[kCGWindowOwnerName as String] as? String ?? ""), "bundleId": app?.bundleIdentifier ?? ""]
+    }
+    return [:]
+}
+
+// Numbered badges over controls, so the user can say "click 3". The window
+// ignores the mouse; badges go after 30 seconds or when cleared.
+final class BadgeOverlay {
+    var windows: [(NSWindow, NSScreen)] = []
+    var timer: Timer?
+
+    func rebuild() {
+        for (w, _) in windows { w.orderOut(nil) }
+        windows = NSScreen.screens.map { screen in
+            let w = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            w.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+            w.backgroundColor = .clear
+            w.isOpaque = false
+            w.hasShadow = false
+            w.ignoresMouseEvents = true
+            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+            w.setAccessibilityElement(false)
+            let v = OverlayView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            v.wantsLayer = true
+            w.contentView = v
+            w.setFrame(screen.frame, display: false)
+            return (w, screen)
+        }
+    }
+
+    func show(_ items: [[String: Any]]) {
+        clear()
+        rebuild()
+        guard let mainH = NSScreen.screens.first?.frame.height else { return }
+        var used = Set<Int>()
+        for it in items {
+            func n(_ k: String) -> CGFloat { CGFloat((it[k] as? NSNumber)?.doubleValue ?? 0) }
+            let num = (it["n"] as? NSNumber)?.intValue ?? 0
+            // Top left corner of the control, in Cocoa coordinates.
+            let cocoa = CGPoint(x: n("x"), y: mainH - n("y"))
+            guard let (w, screen) = windows.first(where: { $0.1.frame.contains(CGPoint(x: cocoa.x + 1, y: cocoa.y - 1)) }),
+                  let root = w.contentView?.layer else { continue }
+            var local = CGPoint(x: cocoa.x - screen.frame.minX, y: screen.frame.maxY - cocoa.y)
+            // Nudge badges that would sit on one another.
+            var key = Int(local.x / 8) * 10_000 + Int(local.y / 8)
+            while used.contains(key) { local.x += 14; key += 10_000 }
+            used.insert(key)
+            let text = CATextLayer()
+            text.string = "\(num)"
+            text.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold)
+            text.fontSize = 11
+            text.alignmentMode = .center
+            text.foregroundColor = NSColor.white.cgColor
+            text.contentsScale = w.backingScaleFactor
+            let width = CGFloat(max(18, 8 + 7 * "\(num)".count))
+            let holder = CALayer()
+            holder.frame = CGRect(x: max(0, local.x - 4), y: max(0, local.y - 4), width: width, height: 16)
+            holder.backgroundColor = Owl.purple.cgColor
+            holder.cornerRadius = 5
+            holder.borderColor = NSColor.white.withAlphaComponent(0.9).cgColor
+            holder.borderWidth = 1
+            holder.shadowColor = NSColor.black.cgColor
+            holder.shadowOpacity = 0.35
+            holder.shadowRadius = 2
+            holder.shadowOffset = .zero
+            text.frame = CGRect(x: 0, y: 1, width: width, height: 14)
+            holder.addSublayer(text)
+            root.addSublayer(holder)
+            w.orderFrontRegardless()
+        }
+        timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in self?.clear() }
+    }
+
+    func clear() {
+        timer?.invalidate()
+        timer = nil
+        for (w, _) in windows {
+            w.contentView?.layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+            w.orderOut(nil)
+        }
+    }
+}
+
+var badges: BadgeOverlay! = nil
+
+// The approval card's picture of the target and its countdown.
+var askImage: NSImageView? = nil
+var askNote: NSTextField? = nil
+var askTimer: Timer? = nil
+var askGen = 0
+
+func askExtras(_ args: [String: Any]) {
+    askExtrasEnd()
+    askGen += 1
+    let gen = askGen
+    guard let stack = bar.card.panel.contentView?.subviews.compactMap({ $0 as? NSStackView }).first else { return }
+    if askImage == nil {
+        let iv = NSImageView()
+        iv.imageScaling = .scaleProportionallyDown
+        iv.wantsLayer = true
+        iv.layer?.cornerRadius = 8
+        iv.layer?.masksToBounds = true
+        iv.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
+        iv.layer?.borderWidth = 1
+        iv.translatesAutoresizingMaskIntoConstraints = false
+        let note = NSTextField(labelWithString: "")
+        note.font = .systemFont(ofSize: 12)
+        note.textColor = .secondaryLabelColor
+        note.lineBreakMode = .byTruncatingTail
+        let at = min(2, stack.arrangedSubviews.count)
+        stack.insertArrangedSubview(iv, at: at)
+        stack.insertArrangedSubview(note, at: at + 1)
+        NSLayoutConstraint.activate([
+            iv.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36),
+            iv.heightAnchor.constraint(equalToConstant: 120),
+            note.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36),
+        ])
+        askImage = iv
+        askNote = note
+    }
+    askImage?.isHidden = true
+    let label = ((args["label"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
+    let base = label.isEmpty ? "" : "On “\(label)”"
+    var left = (args["timeout"] as? NSNumber)?.intValue ?? 0
+    func render() {
+        var parts: [String] = []
+        if !base.isEmpty { parts.append(base) }
+        if left > 0 { parts.append("Skipping in \(left) s unless you answer") }
+        askNote?.stringValue = parts.joined(separator: " · ")
+        askNote?.isHidden = parts.isEmpty
+    }
+    render()
+    if left > 0 {
+        askTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in
+            left -= 1
+            if left <= 0 { t.invalidate() } // Owlbright skips the step itself
+            render()
+        }
+    }
+    replaceCard()
+    guard let c = args["crop"] as? [NSNumber], c.count == 4 else { return }
+    let target = CGRect(x: c[0].doubleValue, y: c[1].doubleValue, width: c[2].doubleValue, height: c[3].doubleValue)
+    // Show some of what is around the target: at least 360 by 120 points.
+    let w = max(360, target.width + 120), h = max(120, target.height + 60)
+    let crop = CGRect(x: target.midX - w / 2, y: target.midY - h / 2, width: w, height: h)
+    captureRegion(crop, scale: 2, args: args) { r in
+        guard case .success(let (image, area)) = r else { return }
+        DispatchQueue.main.async {
+            guard gen == askGen, bar.asking else { return }
+            let size = NSSize(width: area.width, height: area.height)
+            let img = NSImage(size: size)
+            img.lockFocus()
+            NSImage(cgImage: image, size: size).draw(in: NSRect(origin: .zero, size: size))
+            // Ring the target; image coordinates start at the bottom left.
+            let t = CGRect(x: target.minX - area.minX, y: area.maxY - target.maxY, width: target.width, height: target.height)
+            let ring = t.width < 4 ? NSBezierPath(ovalIn: NSRect(x: t.midX - 14, y: t.midY - 14, width: 28, height: 28))
+                                   : NSBezierPath(roundedRect: t.insetBy(dx: -4, dy: -4), xRadius: 6, yRadius: 6)
+            Owl.purple.setStroke()
+            ring.lineWidth = 3
+            ring.stroke()
+            img.unlockFocus()
+            askImage?.image = img
+            askImage?.isHidden = false
+            replaceCard()
+        }
+    }
+}
+
+func replaceCard() {
+    bar.card.panel.contentView?.layoutSubtreeIfNeeded()
+    bar.card.place(near: overlay.lastPoint, avoiding: bar.panel.frame)
+}
+
+func askExtrasEnd() {
+    askGen += 1
+    askTimer?.invalidate()
+    askTimer = nil
+    askImage?.isHidden = true
+    askImage?.image = nil
+    askNote?.isHidden = true
+}
+
+// While the microphone is listening and words have been heard: Esc throws
+// them away and Return sends them right away.
+func voiceKey(_ sel: Selector) -> Bool {
+    guard let v = voice, v.on, !bar.asking, !v.heard.isEmpty else { return false }
+    if sel == #selector(NSResponder.cancelOperation(_:)) { v.discard(); return true }
+    if sel == #selector(NSResponder.insertNewline(_:)) { v.finish(); return true }
+    return false
+}
+
+func voiceKeyDown(_ code: UInt16) -> Bool {
+    if code == UInt16(kVK_Escape) { return voiceKey(#selector(NSResponder.cancelOperation(_:))) }
+    if code == UInt16(kVK_Return) || code == UInt16(kVK_ANSI_KeypadEnter) { return voiceKey(#selector(NSResponder.insertNewline(_:))) }
+    return false
+}
+
+extension Voice {
+    // discard forgets what was said so far and keeps listening.
+    func discard() {
+        committed = ""
+        recorder.reset()
+        newSegment()
+        bar.setPartial("")
+        bar.setStatus("Cleared. Say it again, or press Esc to close.")
+    }
+}
+
+// UtteranceRecorder keeps the microphone audio of one utterance as 16 kHz
+// mono 16-bit samples and writes it as a WAV file. append runs on the
+// audio thread, the rest on the main thread.
+final class UtteranceRecorder {
+    let lock = NSLock()
+    var enabled = false
+    var converter: AVAudioConverter?
+    var inFormat: AVAudioFormat?
+    let outFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
+    var samples = Data()
+    let maxBytes = 16_000 * 2 * 90 // 90 seconds
+
+    func append(_ buf: AVAudioPCMBuffer) {
+        guard enabled, buf.frameLength > 0 else { return }
+        if converter == nil || inFormat != buf.format {
+            inFormat = buf.format
+            converter = AVAudioConverter(from: buf.format, to: outFormat)
+        }
+        guard let conv = converter else { return }
+        let cap = AVAudioFrameCount(Double(buf.frameLength) * 16_000 / buf.format.sampleRate) + 64
+        guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: cap) else { return }
+        var fed = false
+        var err: NSError?
+        conv.convert(to: out, error: &err) { _, status in
+            if fed { status.pointee = .noDataNow; return nil }
+            fed = true
+            status.pointee = .haveData
+            return buf
+        }
+        guard err == nil, out.frameLength > 0, let ch = out.int16ChannelData else { return }
+        let bytes = Data(bytes: ch[0], count: Int(out.frameLength) * 2)
+        lock.lock()
+        samples.append(bytes)
+        if samples.count > maxBytes { samples.removeFirst(samples.count - maxBytes) }
+        lock.unlock()
+    }
+
+    func reset() {
+        lock.lock()
+        samples.removeAll(keepingCapacity: true)
+        lock.unlock()
+    }
+
+    func keepLast(seconds: Double) {
+        let keep = Int(seconds * 16_000) * 2
+        lock.lock()
+        if samples.count > keep { samples.removeFirst(samples.count - keep) }
+        lock.unlock()
+    }
+
+    // write saves the utterance to a temporary WAV file (Owlbright deletes
+    // it after use) and starts over. Nothing under half a second is saved.
+    func write() -> String? {
+        lock.lock()
+        let pcm = samples
+        samples.removeAll(keepingCapacity: true)
+        lock.unlock()
+        guard enabled, pcm.count >= 16_000 else { return nil }
+        var wav = Data()
+        func u32(_ v: UInt32) { var x = v.littleEndian; wav.append(Data(bytes: &x, count: 4)) }
+        func u16(_ v: UInt16) { var x = v.littleEndian; wav.append(Data(bytes: &x, count: 2)) }
+        wav.append("RIFF".data(using: .ascii)!)
+        u32(UInt32(36 + pcm.count))
+        wav.append("WAVEfmt ".data(using: .ascii)!)
+        u32(16); u16(1); u16(1); u32(16_000); u32(32_000); u16(2); u16(16)
+        wav.append("data".data(using: .ascii)!)
+        u32(UInt32(pcm.count))
+        wav.append(pcm)
+        let path = NSTemporaryDirectory() + "owlbright-utterance-\(UUID().uuidString).wav"
+        do { try wav.write(to: URL(fileURLWithPath: path), options: .atomic) } catch { return nil }
+        return path
+    }
+}
+
+// handleEyes runs the commands in this section. It returns false for any
+// other command.
+func handleEyes(_ id: Any?, _ cmd: String, _ args: [String: Any]) -> Bool {
+    func num(_ k: String) -> Double? { (args[k] as? NSNumber)?.doubleValue }
+    switch cmd {
+    case "ocr":
+        ocr(args) { r in
+            switch r {
+            case .success(let v): reply(id, v)
+            case .failure(let e): fail(id, e.message)
+            }
+        }
+    case "ownerAt":
+        guard let x = num("x"), let y = num("y") else { fail(id, "ownerAt needs x and y"); return true }
+        reply(id, ownerAt(CGPoint(x: x, y: y)))
+    case "ui.badges":
+        let items = (args["items"] as? [[String: Any]]) ?? []
+        DispatchQueue.main.async {
+            if badges == nil { badges = BadgeOverlay() }
+            badges.show(items)
+            reply(id, ["shown": items.count])
+        }
+    case "ui.badges.clear":
+        DispatchQueue.main.async {
+            badges?.clear()
+            reply(id, [:])
+        }
+    default:
+        return false
+    }
+    return true
+}
 
 // The app the user was working in before Pilot's own bar or approval card
 // took the keyboard. Keys Pilot sends must go there, never to this helper:
