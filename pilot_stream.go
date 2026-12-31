@@ -23,12 +23,8 @@ import (
 // errNoStream means this endpoint isn't streamed for Pilot; use completeTools.
 var errNoStream = errors.New("streaming isn't available for this model server")
 
-// streamedKinds are the servers whose streamed tool calls Pilot reads. Local
-// servers are left out: with LM Studio, Holo 3.1 and Qwen4 failed the drag,
-// hover and Excel format tasks with streaming on and passed them with it off
-// (test set, 30 Dec 2026), and a local reply is short enough that streaming
-// saves little.
-var streamedKinds = map[string]bool{"openai": true, "anthropic": true}
+// streamedKinds are the servers whose streamed tool calls Pilot reads.
+var streamedKinds = map[string]bool{"": true, "lmstudio": true, "ollama": true, "openai": true, "ds4": true, "anthropic": true}
 
 // streamTools asks for one answer with tools and calls onCall for each tool
 // call the moment its arguments are complete. When onCall returns false the
