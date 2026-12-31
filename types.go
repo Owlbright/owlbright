@@ -162,6 +162,9 @@ type Settings struct {
 	SetupDone bool `json:"setupDone"`
 	// OpenAtLogin starts Owlbright in the background when you log in.
 	OpenAtLogin bool `json:"openAtLogin"`
+	// NoUpdateCheck turns off the daily check for a newer release on GitHub.
+	// Named in the negative so it is on by default without a migration.
+	NoUpdateCheck bool `json:"noUpdateCheck,omitempty"`
 	// Version lets normalizeSettings turn on new defaults once.
 	Version int `json:"version"`
 }

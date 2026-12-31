@@ -21,7 +21,8 @@ security find-identity -v -p codesigning | grep -qF "$DEVELOPER_ID" || { echo "N
 ENT=scripts/entitlements.plist
 APP=build/bin/Owlbright.app
 HELPER="$APP/Contents/Resources/Owlbright Pilot.app"
-VERSION=$(plutil -extract CFBundleShortVersionString raw build/darwin/Info.plist 2>/dev/null || echo dev)
+# build/darwin/Info.plist is a Wails template; the version lives in wails.json.
+VERSION=$(python3 -c 'import json; print(json.load(open("wails.json"))["info"]["productVersion"])' 2>/dev/null || echo dev)
 OUT="build/release/Owlbright-$VERSION.zip"
 
 xcrun swiftc -typecheck pilot/pilot.swift
@@ -29,18 +30,13 @@ TAGS="${TAGS-release}"
 # Leave this Mac's folder paths out of the binary.
 export GOFLAGS="${GOFLAGS:-} -trimpath"
 if [ -n "$TAGS" ]; then
-  wails build -clean -platform darwin/arm64 -tags "$TAGS"
+  wails build -clean -platform darwin/arm64 -tags "$TAGS" -ldflags "-X main.appVersion=$VERSION"
 else
-  wails build -clean -platform darwin/arm64
+  wails build -clean -platform darwin/arm64 -ldflags "-X main.appVersion=$VERSION"
 fi
 
 # The Pilot helper, as setup.sh builds it.
-rm -rf "$HELPER"
-mkdir -p "$HELPER/Contents/MacOS" "$HELPER/Contents/Resources"
-HELPER_VERSION=$( (cat pilot/pilot.swift pilot/AppInfo.plist; echo "$DEVELOPER_ID") | shasum -a 256 | cut -c1-16)
-sed "s/__VERSION__/$HELPER_VERSION/" pilot/AppInfo.plist > "$HELPER/Contents/Info.plist"
-cp build/darwin/iconfile.icns "$HELPER/Contents/Resources/iconfile.icns" 2>/dev/null || true
-xcrun swiftc -O pilot/pilot.swift -o "$HELPER/Contents/MacOS/Owlbright Pilot"
+scripts/build-helper.sh "$APP" "$DEVELOPER_ID" "$VERSION"
 
 sign() { codesign --force --timestamp --options runtime --entitlements "$ENT" --sign "$DEVELOPER_ID" "$1"; }
 sign "$HELPER"   # inside out: the helper first, then the app around it

@@ -326,6 +326,7 @@ export interface Settings {
   showAdvanced?: boolean;
   setupDone?: boolean;
   openAtLogin?: boolean;
+  noUpdateCheck?: boolean;
   version: number;
 }
 
@@ -604,3 +605,12 @@ export interface StatusEvent {
 }
 
 export type Theme = "dark" | "light" | "auto";
+
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  available: boolean;
+  url: string;
+  command: string;
+  error?: string;
+}

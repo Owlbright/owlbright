@@ -220,6 +220,10 @@ export async function mockBackend(method: string, args: unknown[]): Promise<unkn
   switch (method) {
     case "TestBraveKey":
       return "The key works.";
+    case "AppVersion":
+      return "0.1.0";
+    case "CheckForUpdate":
+      return { current: "0.1.0", latest: "0.2.0", available: true, url: "https://github.com/Owlbright/owlbright/releases/tag/v0.2.0", command: "brew upgrade --cask owlbright" };
     case "Edition":
       return { video: true, duckDuckGo: true };
     case "Voices":

@@ -8,6 +8,7 @@ import MediaSettings from "./MediaSettings";
 import { DataSettings, IntegrationSettings, PromptSettings } from "./ExtraSettings";
 import { PhoneSettings, ScheduleSettings, VoiceSettings } from "./MoreSettings";
 import PilotSettings from "./PilotSettings";
+import { UpdateSettings } from "./UpdateNotice";
 
 export type Tab = "general" | "endpoints" | "pilot" | "tools" | "prompts" | "voice" | "schedules" | "phone" | "integrations" | "server" | "data";
 const MAIN_TABS: Tab[] = ["general", "endpoints", "pilot", "tools", "voice", "phone", "data"];
@@ -136,6 +137,7 @@ export default function SettingsModal({ settings, statuses, initialTab, onClose,
               <label className="check">
                 <input type="checkbox" checked={!!s.openAtLogin} onChange={(e) => setS({ ...s, openAtLogin: e.target.checked })} /> Open Owlbright when I log in, so ⌥Space works right away
               </label>
+              <UpdateSettings off={!!s.noUpdateCheck} onChange={(off) => setS({ ...s, noUpdateCheck: off })} />
               <label className="check">
                 <input type="checkbox" checked={!!s.showAdvanced} onChange={(e) => setS({ ...s, showAdvanced: e.target.checked })} /> Show advanced features
                 <span className="muted small">&nbsp;(model tests, schedules, saved prompts, other apps, ds4 server)</span>

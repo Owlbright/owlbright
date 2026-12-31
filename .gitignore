@@ -10,3 +10,4 @@ build/.signed-with
 CLAUDE.local.md
 .DS_Store
 frontend/package.json.md5
+dist/

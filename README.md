@@ -30,7 +30,7 @@ Owlbright is a desktop workspace for local AI on macOS. It talks to the models y
 Its newest part is **Pilot**, a computer-use agent. A vision model looks at the screen, then clicks and types in your Mac apps to finish a task you describe, and it asks before anything risky.
 
 > [!NOTE]
-> Owlbright is in active development and private testing. Official signed builds are not available yet; you can build it from source below.
+> Owlbright is in active development. Install it with Homebrew below, or build it from source.
 
 ## Pilot
 
@@ -71,6 +71,22 @@ Pilot can act in your real apps, so these rules are built in:
 
 - A Mac with Apple silicon. Pilot needs macOS 14 or later.
 - For local models: [LM Studio](https://lmstudio.ai) or [Ollama](https://ollama.com). Pilot works best with a vision model in LM Studio.
+
+## Install
+
+With [Homebrew](https://brew.sh):
+
+```sh
+brew tap owlbright/tap
+brew trust --cask owlbright/tap/owlbright
+brew install --cask owlbright/tap/owlbright
+```
+
+Homebrew 7 and later only load casks from other taps after `brew trust`; on older Homebrew, leave that line out.
+
+Owlbright isn't notarized by Apple yet, so macOS blocks the first launch once. Open Owlbright, click **Done** when macOS says it can't verify it, then go to **System Settings > Privacy & Security** and click **Open Anyway** next to "Owlbright was blocked". Every release is signed with the same certificate, so Pilot keeps its permissions after updates.
+
+Update with `brew upgrade --cask owlbright` (Owlbright tells you when a new version is out). Uninstall with `brew uninstall --cask owlbright`, or add `--zap` to remove your chats and settings too.
 
 ## Build from source
 

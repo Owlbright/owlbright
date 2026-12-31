@@ -32,6 +32,7 @@ import type {
   ServerStatus,
   Settings,
   StorageStatus,
+  UpdateInfo,
 } from "./types";
 import { mockBackend, mockEvents } from "./mock";
 
@@ -83,6 +84,8 @@ export const api = {
   installUV: () => call<string>("InstallUV"),
   testBraveKey: (key: string) => call<string>("TestBraveKey", key),
   edition: () => call<{ video: boolean; duckDuckGo: boolean }>("Edition"),
+  appVersion: () => call<string>("AppVersion"),
+  checkForUpdate: () => call<UpdateInfo>("CheckForUpdate"),
   mediaLog: () => call<string>("MediaLog"),
   revealMedia: (name: string) => call<void>("RevealMedia", name),
   pilotStatus: () => call<PilotState>("PilotStatus"),

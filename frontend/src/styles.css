@@ -900,3 +900,5 @@ kbd { font-family: inherit; font-size: 11px; border: 1px solid var(--border); bo
 .setup-foot { padding-top: 4px; }
 .primary.big { padding: 10px 20px; font-size: 15px; }
 .modal > .tabs, .modal > .modal-head, .modal > .modal-foot { flex: none; }
+.update-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: default; }
+.update-notice code { font-size: 12px; }

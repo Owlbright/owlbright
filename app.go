@@ -96,6 +96,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 	go a.mcp.Sync(st.MCPServers)
 	go a.checkModels()
+	go a.autoUpdateCheck(bg)
 	if st.Pilot.Enabled {
 		go a.applyPilot(st.Pilot)
 	}

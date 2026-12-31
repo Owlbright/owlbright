@@ -2,6 +2,36 @@
 
 How to turn a working build into something people can download and pay for. Steps marked **(you)** need your accounts or decisions.
 
+## 0. Homebrew release (what ships today)
+
+Owlbright is installed with a Homebrew cask from the public tap `Owlbright/homebrew-tap`. Builds are signed with the "Owlbright Dev" certificate on the maintainer's Mac, not notarized, so people allow the first launch once (System Settings > Privacy & Security > Open Anyway). Always sign releases with that same certificate: macOS ties Pilot's permissions to it, and a different certificate makes everyone grant them again. Keep a backup of the certificate and its private key somewhere safe and offline.
+
+1. Run the checklist at the end of this page.
+2. Build:
+   ```
+   scripts/release.sh 0.2.0
+   ```
+   This writes the version into `wails.json`, builds the `release` edition for Apple silicon, signs the helper and the app (hardened runtime, `scripts/entitlements.plist`), checks the signature and writes `dist/Owlbright-0.2.0-arm64.zip` with its SHA-256. It refuses to run with uncommitted changes (`--allow-dirty` is for trying the script only).
+3. Commit and tag:
+   ```
+   git commit -am "Release 0.2.0" && git tag v0.2.0 && git push && git push --tags
+   ```
+4. Publish the zip:
+   ```
+   gh release create v0.2.0 dist/Owlbright-0.2.0-arm64.zip --title "Owlbright 0.2.0" --notes "..."
+   ```
+   The asset name must stay `Owlbright-<version>-arm64.zip`: the cask's URL is built from it.
+5. Update the cask in a checkout of the tap (the template lives in `packaging/homebrew/`):
+   ```
+   scripts/update-tap.sh 0.2.0 ../homebrew-tap
+   cd ../homebrew-tap && brew style Casks/owlbright.rb && git commit -am "owlbright 0.2.0" && git push
+   ```
+6. Check it as a user would: `brew update && brew upgrade --cask owlbright` (or a fresh `brew install --cask owlbright/tap/owlbright` after `brew trust --cask owlbright/tap/owlbright`).
+
+Running copies find out about the release by themselves: `update.go` asks GitHub for the latest release once a day and shows "Owlbright X is available. Update with: brew upgrade --cask owlbright". Pre-releases (`gh release create --prerelease`) aren't offered.
+
+Once there's a Developer ID (section 1), `scripts/release.sh <version> --notarize` builds through `scripts/notarize.sh` instead and the cask caveat about Open Anyway can go. The switch changes the certificate, so people grant Pilot's permissions once more.
+
 ## 1. Sign and notarize
 
 Builds from `setup.sh` are signed with the local "Owlbright Dev" certificate. That's fine on your Mac, but on anyone else's Mac Gatekeeper blocks them. To ship, sign with a Developer ID and have Apple notarize the build.
@@ -25,7 +55,7 @@ Not tested yet: the script has passed a syntax check but has never run, because 
 
 ## 2. Updates
 
-**(you)** Choose how updates reach people. Sparkle 2 is the usual choice for apps sold directly. It needs an EdDSA key pair (keep the private key out of the repo), an appcast feed on a host you control, and some glue code, since Wails doesn't bundle Sparkle. Until that exists, people download new versions by hand.
+Homebrew delivers updates (`brew upgrade --cask owlbright`), and the app's daily check tells people when one is out (section 0). Sparkle 2 would allow updating from inside the app, but it isn't needed while Homebrew is the way to install.
 
 ## 3. Payments and licences
 

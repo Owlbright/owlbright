@@ -106,12 +106,7 @@ fi
 # Pilot's code changes, so macOS keeps its permissions across rebuilds.
 echo "Building the Owlbright Pilot helper app..."
 HELPER="$APP/Contents/Resources/Owlbright Pilot.app"
-rm -rf "$HELPER"
-mkdir -p "$HELPER/Contents/MacOS" "$HELPER/Contents/Resources"
-HELPER_VERSION=$( (cat pilot/pilot.swift pilot/AppInfo.plist; echo "$IDENTITY") | shasum -a 256 | cut -c1-16)
-sed "s/__VERSION__/$HELPER_VERSION/" pilot/AppInfo.plist > "$HELPER/Contents/Info.plist"
-cp build/darwin/iconfile.icns "$HELPER/Contents/Resources/iconfile.icns" 2>/dev/null || true
-xcrun swiftc -O pilot/pilot.swift -o "$HELPER/Contents/MacOS/Owlbright Pilot"
+scripts/build-helper.sh "$APP" "$IDENTITY"
 
 sign() {
   codesign --force --sign "$SIGN_ID" "$HELPER" && codesign --force --sign "$SIGN_ID" "$APP"

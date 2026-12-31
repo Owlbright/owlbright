@@ -19,6 +19,7 @@ import type {
   ToolEvent,
 } from "./types";
 import { api, errText, newId, onEvent } from "./api";
+import { UpdateNotice } from "./components/UpdateNotice";
 import Sidebar from "./components/Sidebar";
 import MessageView, { answerOf, BranchSwitch } from "./components/MessageView";
 import Composer, { type ComposerHandle } from "./components/Composer";
@@ -870,6 +871,7 @@ export default function App() {
             {settings.endpoints.some((e) => e.managed) && <ServerPill status={status} />}
           </div>
         </header>
+        <UpdateNotice />
         {banner && (
           <div className={"banner " + banner.kind} onClick={() => setBanner(null)}>
             {banner.text}
