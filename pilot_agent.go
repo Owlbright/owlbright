@@ -1967,8 +1967,11 @@ func (g *pilotAgent) do(ctx context.Context, name string, a pilotArgs) (string, 
 		}
 		// An accessibility press doesn't put the cursor in a text field in
 		// every app (Safari's address bar ignores it), so fields get a real
-		// click at their center.
-		if n, ok := g.node(id); ok && textInputRoles[n.Role] && g.mode != modeBackground {
+		// click at their center. In browsers and Electron apps everything
+		// does: Chrome reported a press on a button in a hover menu as done
+		// while the page's click never fired (seen in the test set with two
+		// models), and pages are built for the pointer.
+		if n, ok := g.node(id); ok && (textInputRoles[n.Role] || webLikeApp(g.frontBundle())) && g.mode != modeBackground {
 			if x, y, perr := g.pointOf(a.ID, 0, 0); perr == nil {
 				_, err = g.io.Call(ctx, "click", map[string]any{"x": x, "y": y})
 				return "", err

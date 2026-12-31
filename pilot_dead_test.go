@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -45,6 +46,29 @@ func TestPilotHelperDiesMidTask(t *testing.T) {
 		}
 		if time.Since(t0) > 10*time.Second {
 			t.Errorf("dies after %d commands: the task kept going for %v", n, time.Since(t0))
+		}
+	}
+}
+
+// In a browser a button gets a real pointer click, not an accessibility
+// press: Chrome said a press on a hover menu's button worked while the
+// page never saw the click. Elsewhere buttons are still pressed.
+func TestPilotWebButtonsGetRealClicks(t *testing.T) {
+	for _, c := range []struct {
+		app, bundle, want string
+	}{
+		{"Google Chrome", "com.google.Chrome", "click"},
+		{"Notes", "com.apple.Notes", "press"},
+	} {
+		io := &fakePilotIO{tree: pilotTree{App: c.app, BundleID: c.bundle, Nodes: []pilotNode{{ID: 0, Role: "button", Label: "Settings", Frame: []int{100, 100, 80, 24}}}}}
+		s := &scripted{turns: []modelTurn{call("click", `{"id":0}`), call("done", `{"summary":"ok"}`)}}
+		g, _ := newTestAgent(t, io, s, PilotConfig{})
+		_, _ = g.Run(context.Background(), "click settings", "")
+		io.mu.Lock()
+		calls := slices.Clone(io.calls)
+		io.mu.Unlock()
+		if !slices.Contains(calls, c.want) {
+			t.Errorf("%s: want a %s, got %v", c.app, c.want, calls)
 		}
 	}
 }
