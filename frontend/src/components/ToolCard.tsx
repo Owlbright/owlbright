@@ -2,20 +2,21 @@ import { useState } from "react";
 import type { ToolCall } from "../types";
 import { api } from "../api";
 
+import { tx } from "../i18n";
 const MEDIA_LABEL: Record<string, string> = {
-  create_image: "Create image",
-  edit_image: "Edit image",
-  create_video: "Create video",
+  create_image: tx("Create image"),
+  edit_image: tx("Edit image"),
+  create_video: tx("Create video"),
 };
 
 const STATUS: Record<string, string> = {
-  pending: "Preparing",
-  awaiting_approval: "Needs your approval",
-  running: "Running…",
-  done: "Done",
-  error: "Error",
-  denied: "Declined",
-  cancelled: "Cancelled",
+  pending: tx("Preparing"),
+  awaiting_approval: tx("Needs your approval"),
+  running: tx("Running…"),
+  done: tx("Done"),
+  error: tx("Error"),
+  denied: tx("Declined"),
+  cancelled: tx("Cancelled"),
 };
 
 function pretty(json: string) {
@@ -59,7 +60,7 @@ export default function ToolCard({ call, onDecision }: Props) {
               )}
               <figcaption>
                 <span className="mono">{m.name}</span>
-                <button className="link small" onClick={() => api.revealMedia(m.name).catch(() => {})}>Show in Finder</button>
+                <button className="link small" onClick={() => api.revealMedia(m.name).catch(() => {})}>{tx("Show in Finder")}</button>
               </figcaption>
             </figure>
           ))}
@@ -67,11 +68,11 @@ export default function ToolCard({ call, onDecision }: Props) {
       )}
       {expanded && (
         <div className="tool-body">
-          <div className="tool-label">Input</div>
+          <div className="tool-label">{tx("Input")}</div>
           <pre className="tool-pre">{pretty(call.arguments)}</pre>
           {call.result !== undefined && call.result !== "" && (
             <>
-              <div className="tool-label">{call.isError ? "Error" : "Result"}</div>
+              <div className="tool-label">{call.isError ? tx("Error") : tx("Result")}</div>
               <pre className={"tool-pre" + (call.isError ? " err" : "")}>{call.result}</pre>
             </>
           )}
@@ -79,11 +80,11 @@ export default function ToolCard({ call, onDecision }: Props) {
       )}
       {waiting && onDecision && (
         <div className="tool-approve">
-          <span>Allow {call.server ? <b>{call.server}</b> : "this tool"} to run <b>{call.tool ?? call.name}</b>?</span>
+          <span>{call.server ? tx("Allow {server} to run {tool}?", { server: call.server, tool: call.tool ?? call.name }) : tx("Allow this tool to run {tool}?", { tool: call.tool ?? call.name })}</span>
           <div className="row gap0">
-            <button className="secondary" onClick={() => onDecision("deny")}>Deny</button>
-            <button className="secondary" onClick={() => onDecision("always")}>Always allow</button>
-            <button className="primary" onClick={() => onDecision("allow")}>Allow once</button>
+            <button className="secondary" onClick={() => onDecision("deny")}>{tx("Deny")}</button>
+            <button className="secondary" onClick={() => onDecision("always")}>{tx("Always allow")}</button>
+            <button className="primary" onClick={() => onDecision("allow")}>{tx("Allow once")}</button>
           </div>
         </div>
       )}

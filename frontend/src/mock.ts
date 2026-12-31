@@ -238,6 +238,8 @@ export async function mockBackend(method: string, args: unknown[]): Promise<unkn
       return { video: true, duckDuckGo: true };
     case "Voices":
       return ["Kokoro Heart (American, female)", "Kokoro Michael (American, male)", "Kokoro Emma (British, female)", "Samantha (en_US)", "Daniel (en_GB)"];
+    case "SystemLanguage":
+      return new URLSearchParams(location.search).get("lang") || (navigator.language || "en").slice(0, 2);
     case "GetSettings":
       return structuredClone(settings);
     case "SaveSettings":

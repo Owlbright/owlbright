@@ -4,7 +4,8 @@ import { api, errText, onEvent } from "../api";
 import { fmtBytes } from "../lib/format";
 import SmallModelCard from "./SmallModelCard";
 
-const SOURCE: Record<string, string> = { ds4: "ds4", lmstudio: "LM Studio", ollama: "Ollama" };
+import { tx } from "../i18n";
+const SOURCE: Record<string, string> = { ds4: tx("ds4"), lmstudio: tx("LM Studio"), ollama: tx("Ollama") };
 
 export default function LibraryModal({ endpoints, onClose, onUse }: { endpoints: Endpoint[]; onClose: () => void; onUse: (endpointId: string, model: string) => void }) {
   const [tab, setTab] = useState<"installed" | "download">("installed");
@@ -34,18 +35,14 @@ export default function LibraryModal({ endpoints, onClose, onUse }: { endpoints:
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal wide" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h2>Model library</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
+          <h2>{tx("Model library")}</h2>
+          <button className="icon-btn" onClick={onClose} aria-label={tx("Close")}>
             ✕
           </button>
         </div>
         <div className="tabs">
-          <button className={tab === "installed" ? "on" : ""} onClick={() => setTab("installed")}>
-            Installed
-          </button>
-          <button className={tab === "download" ? "on" : ""} onClick={() => setTab("download")}>
-            Download
-          </button>
+          <button className={tab === "installed" ? "on" : ""} onClick={() => setTab("installed")}>{tx("Installed")}</button>
+          <button className={tab === "download" ? "on" : ""} onClick={() => setTab("download")}>{tx("Download")}</button>
         </div>
         <div className="modal-body">
           {info && (
@@ -53,9 +50,7 @@ export default function LibraryModal({ endpoints, onClose, onUse }: { endpoints:
               <span className="mem-bar wide">
                 <i style={{ width: `${info.diskTotal ? Math.round(((info.diskTotal - info.diskFree) / info.diskTotal) * 100) : 0}%` }} />
               </span>
-              <span className="muted small">
-                Models use {fmtBytes(total)} · {fmtBytes(info.diskFree)} free on disk
-              </span>
+              <span className="muted small">{tx("Models use {total} · {diskFree} free on disk", { total: fmtBytes(total), diskFree: fmtBytes(info.diskFree) })}</span>
             </div>
           )}
           {err && <div className="error small">{err}</div>}
@@ -73,7 +68,7 @@ export default function LibraryModal({ endpoints, onClose, onUse }: { endpoints:
                     <tr key={m.source + m.name}>
                       <td>
                         <div className="mem-name">
-                          {m.name} {m.active && <span className="badge">in use by ds4</span>}
+                          {m.name} {m.active && <span className="badge">{tx("in use by ds4")}</span>}
                         </div>
                         <div className="muted small">
                           {SOURCE[m.source]}
@@ -83,24 +78,18 @@ export default function LibraryModal({ endpoints, onClose, onUse }: { endpoints:
                       <td className="num">{fmtBytes(m.bytes)}</td>
                       <td className="actions">
                         {m.source !== "ds4" && (
-                          <button className="small-btn" onClick={() => onUse(m.endpointId, m.source === "ollama" ? m.id : "")}>
-                            Chat
-                          </button>
+                          <button className="small-btn" onClick={() => onUse(m.endpointId, m.source === "ollama" ? m.id : "")}>{tx("Chat")}</button>
                         )}
                         {m.path && (
-                          <button className="small-btn" onClick={() => void api.revealPath(m.path)}>
-                            Show
-                          </button>
+                          <button className="small-btn" onClick={() => void api.revealPath(m.path)}>{tx("Show")}</button>
                         )}
-                        <button className="small-btn danger" onClick={() => setConfirm(m)}>
-                          Delete
-                        </button>
+                        <button className="small-btn danger" onClick={() => setConfirm(m)}>{tx("Delete")}</button>
                       </td>
                     </tr>
                   ))}
                   {info.models.length === 0 && (
                     <tr>
-                      <td className="muted">No models found. Download one from the Download tab.</td>
+                      <td className="muted">{tx("No models found. Download one from the Download tab.")}</td>
                     </tr>
                   )}
                 </tbody>
@@ -110,7 +99,7 @@ export default function LibraryModal({ endpoints, onClose, onUse }: { endpoints:
           {tab === "download" && <DownloadTab lmEp={lmEp} olEp={olEp} lmDir={info?.lmDir ?? ""} onError={setErr} />}
           {jobs.length > 0 && (
             <div className="jobs">
-              <div className="pop-title">Downloads</div>
+              <div className="pop-title">{tx("Downloads")}</div>
               {jobs.map((j) => (
                 <div className="job" key={j.id}>
                   <div className="grow">
@@ -119,10 +108,10 @@ export default function LibraryModal({ endpoints, onClose, onUse }: { endpoints:
                       {SOURCE[j.target]} ·{" "}
                       {j.status === "downloading"
                         ? j.total > 0
-                          ? `${fmtBytes(j.done)} of ${fmtBytes(j.total)}`
-                          : j.message || "starting…"
+                          ? tx("{done} of {total}", { done: fmtBytes(j.done), total: fmtBytes(j.total) })
+                          : j.message || tx("starting…")
                         : j.status === "done"
-                          ? "Done"
+                          ? tx("Done")
                           : j.message || j.status}
                     </div>
                     {j.status === "downloading" && j.total > 0 && (
@@ -132,9 +121,7 @@ export default function LibraryModal({ endpoints, onClose, onUse }: { endpoints:
                     )}
                   </div>
                   {j.status === "downloading" && (
-                    <button className="small-btn" onClick={() => void api.cancelDownload(j.id)}>
-                      Cancel
-                    </button>
+                    <button className="small-btn" onClick={() => void api.cancelDownload(j.id)}>{tx("Cancel")}</button>
                   )}
                 </div>
               ))}
@@ -146,20 +133,20 @@ export default function LibraryModal({ endpoints, onClose, onUse }: { endpoints:
         <div className="modal-backdrop top" onMouseDown={(e) => { e.stopPropagation(); setConfirm(null); }}>
           <div className="modal narrow" onMouseDown={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <h2>Delete {confirm.name}?</h2>
+              <h2>{tx("Delete {name}?", { name: confirm.name })}</h2>
             </div>
             <div className="modal-body">
               <p>
                 {confirm.source === "ollama"
-                  ? `Ollama will delete this model and free ${fmtBytes(confirm.bytes)}. This can't be undone, but you can download it again.`
-                  : `The ${confirm.source === "ds4" ? "file" : "folder"} moves to the Trash (${fmtBytes(confirm.bytes)}). Empty the Trash to free the space.`}
-                {confirm.active && " ds4 uses this model, so it won't start until you download a model again."}
+                  ? tx("Ollama will delete this model and free {bytes}. This can't be undone, but you can download it again.", { bytes: fmtBytes(confirm.bytes) })
+                  : confirm.source === "ds4"
+                    ? tx("The file moves to the Trash ({bytes}). Empty the Trash to free the space.", { bytes: fmtBytes(confirm.bytes) })
+                    : tx("The folder moves to the Trash ({bytes}). Empty the Trash to free the space.", { bytes: fmtBytes(confirm.bytes) })}
+                {confirm.active && tx(" ds4 uses this model, so it won't start until you download a model again.")}
               </p>
             </div>
             <div className="modal-foot">
-              <button className="secondary" onClick={() => setConfirm(null)}>
-                Cancel
-              </button>
+              <button className="secondary" onClick={() => setConfirm(null)}>{tx("Cancel")}</button>
               <button
                 className="primary danger"
                 onClick={async () => {
@@ -172,9 +159,7 @@ export default function LibraryModal({ endpoints, onClose, onUse }: { endpoints:
                     setErr(errText(e));
                   }
                 }}
-              >
-                Delete
-              </button>
+              >{tx("Delete")}</button>
             </div>
           </div>
         </div>
@@ -218,51 +203,41 @@ function DownloadTab({ lmEp, olEp, lmDir, onError }: { lmEp?: Endpoint; olEp?: E
   return (
     <div className="dl">
       <div className="seg">
-        <button className={src === "hf" ? "on" : ""} onClick={() => setSrc("hf")}>
-          Hugging Face → LM Studio
-        </button>
-        <button className={src === "ollama" ? "on" : ""} onClick={() => setSrc("ollama")} disabled={!olEp}>
-          Ollama
-        </button>
-        <button className={src === "ds4" ? "on" : ""} onClick={() => setSrc("ds4")}>
-          ds4
-        </button>
+        <button className={src === "hf" ? "on" : ""} onClick={() => setSrc("hf")}>{tx("Hugging Face → LM Studio")}</button>
+        <button className={src === "ollama" ? "on" : ""} onClick={() => setSrc("ollama")} disabled={!olEp}>{tx("Ollama")}</button>
+        <button className={src === "ds4" ? "on" : ""} onClick={() => setSrc("ds4")}>{tx("ds4")}</button>
       </div>
       {src === "hf" && (
         <>
-          <p className="muted small">
-            Search GGUF models on Hugging Face. Files go to {lmDir || "LM Studio's models folder"}, where {lmEp ? "LM Studio" : "LM Studio (not set up in Models)"} finds them.
-          </p>
+          <p className="muted small">{tx("Search GGUF models on Hugging Face. Files go to")}{" "}{lmDir || tx("LM Studio's models folder")}{tx(", where")}{" "}{lmEp ? tx("LM Studio") : tx("LM Studio (not set up in Models)")}{" "}{tx("finds them.")}</p>
           <div className="row">
-            <input className="grow" placeholder="Search, e.g. qwen4 35b" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void search()} />
+            <input className="grow" placeholder={tx("Search, e.g. qwen4 35b")} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void search()} />
             <button className="primary" disabled={busy} onClick={() => void search()}>
-              {busy ? "Searching…" : "Search"}
+              {busy ? tx("Searching…") : tx("Search")}
             </button>
           </div>
           {repos && !repo && (
             <div className="hf-list">
-              {repos.length === 0 && <div className="muted small">Nothing found.</div>}
+              {repos.length === 0 && <div className="muted small">{tx("Nothing found.")}</div>}
               {repos.map((r) => (
                 <button key={r.id} className="hf-item" onClick={() => void open(r.id)}>
                   <span className="grow mono">{r.id}</span>
-                  <span className="muted small">{r.downloads.toLocaleString()} downloads</span>
+                  <span className="muted small">{tx("{v0} downloads", { v0: r.downloads.toLocaleString() })}</span>
                 </button>
               ))}
             </div>
           )}
           {repo && (
             <div className="hf-list">
-              <button className="link small" onClick={() => setRepo("")}>
-                ‹ Back to results
-              </button>
+              <button className="link small" onClick={() => setRepo("")}>{tx("‹ Back to results")}</button>
               <div className="mem-name mono">{repo}</div>
-              {!files && <div className="muted small">Loading files…</div>}
-              {files?.length === 0 && <div className="muted small">This repo has no GGUF files.</div>}
+              {!files && <div className="muted small">{tx("Loading files…")}</div>}
+              {files?.length === 0 && <div className="muted small">{tx("This repo has no GGUF files.")}</div>}
               {files?.map((f) => (
                 <div className="hf-file" key={f.name}>
                   <span className="grow mono small">{f.name}</span>
                   {f.quant && <span className="badge">{f.quant}</span>}
-                  {f.files.length > 1 && <span className="muted small">{f.files.length} parts</span>}
+                  {f.files.length > 1 && <span className="muted small">{tx("{length} parts", { length: f.files.length })}</span>}
                   <span className="num">{fmtBytes(f.bytes)}</span>
                   <button
                     className="small-btn"
@@ -273,35 +248,29 @@ function DownloadTab({ lmEp, olEp, lmDir, onError }: { lmEp?: Endpoint; olEp?: E
                         onError(errText(e));
                       }
                     }}
-                  >
-                    Download
-                  </button>
+                  >{tx("Download")}</button>
                 </div>
               ))}
-              <p className="muted small">On a 128 GB Mac, files up to about 90 GB load comfortably. Q4_K_M is a good balance of size and quality.</p>
+              <p className="muted small">{tx("On a 128 GB Mac, files up to about 90 GB load comfortably. Q4_K_M is a good balance of size and quality.")}</p>
             </div>
           )}
         </>
       )}
       {src === "ollama" && olEp && (
         <>
-          <p className="muted small">Type a model name from ollama.com/library, like qwen3:8b. Ollama starts if it isn't running.</p>
+          <p className="muted small">{tx("Type a model name from ollama.com/library, like qwen3:8b. Ollama starts if it isn't running.")}</p>
           <div className="row">
-            <input className="grow mono" placeholder="qwen3:8b" value={name} onChange={(e) => setName(e.target.value)} />
-            <button className="primary" onClick={async () => { try { await api.pullOllama(olEp.id, name); setName(""); } catch (e) { onError(errText(e)); } }}>
-              Download
-            </button>
+            <input className="grow mono" placeholder={tx("qwen3:8b")} value={name} onChange={(e) => setName(e.target.value)} />
+            <button className="primary" onClick={async () => { try { await api.pullOllama(olEp.id, name); setName(""); } catch (e) { onError(errText(e)); } }}>{tx("Download")}</button>
           </div>
         </>
       )}
       {src === "ds4" && (
         <>
-          <p className="muted small">Runs ds4's download_model.sh with a variant name, such as ds4f-q2. See the ds4 README for the list.</p>
+          <p className="muted small">{tx("Runs ds4's download_model.sh with a variant name, such as ds4f-q2. See the ds4 README for the list.")}</p>
           <div className="row">
-            <input className="grow mono" placeholder="ds4f-q2" value={name} onChange={(e) => setName(e.target.value)} />
-            <button className="primary" onClick={async () => { try { await api.downloadDs4(name); setName(""); } catch (e) { onError(errText(e)); } }}>
-              Download
-            </button>
+            <input className="grow mono" placeholder={tx("ds4f-q2")} value={name} onChange={(e) => setName(e.target.value)} />
+            <button className="primary" onClick={async () => { try { await api.downloadDs4(name); setName(""); } catch (e) { onError(errText(e)); } }}>{tx("Download")}</button>
           </div>
         </>
       )}

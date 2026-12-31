@@ -253,7 +253,7 @@ func (a *App) Voices() []string {
 	return append(list, parseVoices(string(out))...)
 }
 
-var voiceLineRe = regexp.MustCompile(`^(.+?)\s{2,}([a-z]{2}_[A-Z]{2}|[a-z]{2}-[A-Z]{2})\s`)
+var voiceLineRe = regexp.MustCompile(`^(.+?)\s+([a-z]{2}_[A-Z]{2}|[a-z]{2}-[A-Z]{2})\s`)
 
 func parseVoices(s string) []string {
 	var out []string
@@ -273,6 +273,15 @@ func (a *App) Speak(text string) error {
 		return nil
 	}
 	st := a.GetSettings().Voice
+	if lang := a.replyLanguage(); lang != "en" && !voiceSpeaks(st.SayVoice, lang) {
+		// Replies come in the app's language; the Kokoro voices here are
+		// English, so use a macOS voice for that language.
+		if out, err := exec.Command("say", "-v", "?").Output(); err == nil {
+			if v := voiceFor(parseVoices(string(out)), lang); v != "" {
+				st.SayVoice = v
+			}
+		}
+	}
 	if id := kokoroVoiceID(st.SayVoice); id != "" {
 		err := a.speakKokoro(text, id, st.SayRate)
 		if err == nil {
@@ -349,4 +358,34 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+// preferredRegion is the macOS voice locale tried first for each language.
+var preferredRegion = map[string]string{"fr": "fr_FR", "es": "es_ES", "pt": "pt_BR", "it": "it_IT", "de": "de_DE"}
+
+// voiceSpeaks tells whether a voice from the Voice menu, "Name (fr_FR)",
+// is a macOS voice for the language.
+func voiceSpeaks(voice, lang string) bool {
+	if kokoroVoiceID(voice) != "" || !strings.HasSuffix(voice, ")") {
+		return false
+	}
+	i := strings.LastIndex(voice, " (")
+	return i > 0 && strings.HasPrefix(voice[i+2:], lang)
+}
+
+// voiceFor picks a macOS voice for the language, the usual region first.
+func voiceFor(voices []string, lang string) string {
+	pick := ""
+	for _, v := range voices {
+		if !voiceSpeaks(v, lang) {
+			continue
+		}
+		if strings.Contains(v, "("+preferredRegion[lang]+")") {
+			return v
+		}
+		if pick == "" {
+			pick = v
+		}
+	}
+	return pick
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Endpoint, ServerStatus } from "../types";
 import { api, errText } from "../api";
 
+import { tx } from "../i18n";
 interface Props {
   endpoints: Endpoint[];
   endpointId: string;
@@ -11,7 +12,7 @@ interface Props {
   status?: ServerStatus | null; // the ds4 server, shown in its own group
 }
 
-const SERVER_LABEL: Record<string, string> = { stopped: "Stopped", starting: "Loading model", ready: "Ready", external: "Ready", error: "Error" };
+const SERVER_LABEL: Record<string, string> = { stopped: tx("Stopped"), starting: tx("Loading model"), ready: tx("Ready"), external: tx("Ready"), error: tx("Error") };
 
 export default function ModelPicker({ endpoints, endpointId, model, onChange, refreshKey, status }: Props) {
   const [showLog, setShowLog] = useState(false);
@@ -49,7 +50,7 @@ export default function ModelPicker({ endpoints, endpointId, model, onChange, re
   }, [open, showLog]);
 
   const ep = endpoints.find((e) => e.id === endpointId);
-  const label = ep ? (model ? `${ep.name} · ${model}` : ep.name) : "Choose a model";
+  const label = ep ? (model ? `${ep.name} · ${model}` : ep.name) : tx("Choose a model");
   const st = status?.state;
   // Only the chosen engine's state matters on the button: say so when ds4 isn't ready.
   const busy = ep?.managed && st && st !== "ready" && st !== "external" ? SERVER_LABEL[st] : "";
@@ -82,12 +83,12 @@ export default function ModelPicker({ endpoints, endpointId, model, onChange, re
                     <span className={`server-dot ${st}`} />
                     <span className="grow small">{status.message || SERVER_LABEL[st ?? "stopped"]}</span>
                     {(st === "stopped" || st === "error") && (
-                      <button className="link small" onClick={() => server(api.startServer)}>Start</button>
+                      <button className="link small" onClick={() => server(api.startServer)}>{tx("Start")}</button>
                     )}
                     {(st === "starting" || st === "ready") && (
-                      <button className="link small" onClick={() => server(api.stopServer)}>Stop</button>
+                      <button className="link small" onClick={() => server(api.stopServer)}>{tx("Stop")}</button>
                     )}
-                    <button className="link small" onClick={() => setShowLog(!showLog)}>{showLog ? "Hide log" : "Log"}</button>
+                    <button className="link small" onClick={() => setShowLog(!showLog)}>{showLog ? tx("Hide log") : tx("Log")}</button>
                   </div>
                 )}
                 {e.managed && serverErr && <div className="picker-note err">{serverErr}</div>}
@@ -96,9 +97,9 @@ export default function ModelPicker({ endpoints, endpointId, model, onChange, re
                   className={"picker-item" + (e.id === endpointId && !model ? " active" : "")}
                   onClick={() => { onChange(e.id, ""); setOpen(false); }}
                 >
-                  {e.model ? `Default (${e.model})` : "Server default"}
+                  {e.model ? tx("Default ({model})", { model: e.model }) : tx("Server default")}
                 </button>
-                {m === "loading" && <div className="picker-note">Loading models…</div>}
+                {m === "loading" && <div className="picker-note">{tx("Loading models…")}</div>}
                 {typeof m === "string" && m.startsWith("error:") && <div className="picker-note err">{m.slice(6)}</div>}
                 {Array.isArray(m) &&
                   m.map((id) => (

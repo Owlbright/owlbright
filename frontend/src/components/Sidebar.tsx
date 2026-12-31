@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ConversationSummary, Project } from "../types";
 
+import { tx } from "../i18n";
 interface Props {
   items: ConversationSummary[];
   activeId: string | null;
@@ -29,11 +30,11 @@ function group(items: ConversationSummary[]) {
   const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const day = 86_400_000;
   const groups: [string, ConversationSummary[]][] = [
-    ["Today", []],
-    ["Yesterday", []],
-    ["Previous 7 days", []],
-    ["Previous 30 days", []],
-    ["Older", []],
+    [tx("Today"), []],
+    [tx("Yesterday"), []],
+    [tx("Previous 7 days"), []],
+    [tx("Previous 30 days"), []],
+    [tx("Older"), []],
   ];
   for (const it of items) {
     const t = it.updatedAt;
@@ -54,12 +55,12 @@ function MoveMenu({ projects, current, onPick, onClose }: { projects: Project[];
   }, [onClose]);
   return (
     <div className="popover move-menu" ref={box} onClick={(e) => e.stopPropagation()}>
-      <div className="picker-head">Move to project</div>
-      {current && <button className="picker-item" onClick={() => onPick("")}>No project</button>}
+      <div className="picker-head">{tx("Move to project")}</div>
+      {current && <button className="picker-item" onClick={() => onPick("")}>{tx("No project")}</button>}
       {projects.filter((p) => p.id !== current).map((p) => (
         <button key={p.id} className="picker-item" onClick={() => onPick(p.id)}>{p.name}</button>
       ))}
-      {projects.length === 0 && <div className="picker-note">No projects yet</div>}
+      {projects.length === 0 && <div className="picker-note">{tx("No projects yet")}</div>}
     </div>
   );
 }
@@ -75,10 +76,10 @@ export default function Sidebar(p: Props) {
     return (
       <aside className="sidebar collapsed">
         <div className="sidebar-top drag">
-          <button className="icon-btn no-drag" title="Show sidebar (⌘B)" onClick={p.onToggle}><SidebarIcon /></button>
-          <button className="icon-btn no-drag" title="New chat (⌘N)" onClick={p.onNew}><PlusIcon /></button>
-          <button className="icon-btn no-drag" title="Pilot (⌥Space)" onClick={p.onPilot}><PilotIcon /></button>
-          <button className="icon-btn no-drag" title="Models" onClick={p.onModels}><ModelsIcon /></button>
+          <button className="icon-btn no-drag" title={tx("Show sidebar (⌘B)")} onClick={p.onToggle}><SidebarIcon /></button>
+          <button className="icon-btn no-drag" title={tx("New chat (⌘N)")} onClick={p.onNew}><PlusIcon /></button>
+          <button className="icon-btn no-drag" title={tx("Pilot (⌥Space)")} onClick={p.onPilot}><PilotIcon /></button>
+          <button className="icon-btn no-drag" title={tx("Models")} onClick={p.onModels}><ModelsIcon /></button>
         </div>
       </aside>
     );
@@ -93,36 +94,34 @@ export default function Sidebar(p: Props) {
   return (
     <aside className="sidebar">
       <div className="sidebar-top drag">
-        <button className="icon-btn no-drag" title="Hide sidebar (⌘B)" onClick={p.onToggle}><SidebarIcon /></button>
+        <button className="icon-btn no-drag" title={tx("Hide sidebar (⌘B)")} onClick={p.onToggle}><SidebarIcon /></button>
       </div>
-      <button className="new-chat" onClick={p.onNew} title="New chat (⌘N)">
-        <PlusIcon /> New chat{p.activeProject ? ` in ${projName.get(p.activeProject) ?? "project"}` : ""}
+      <button className="new-chat" onClick={p.onNew} title={tx("New chat (⌘N)")}>
+        <PlusIcon />{" "}{tx("New chat")}{p.activeProject ? tx(" in {v0}", { v0: projName.get(p.activeProject) ?? tx("project") }) : ""}
       </button>
-      <div className="side-nav" role="navigation" aria-label="Features">
-        <button className="side-nav-item" onClick={p.onPilot} title="Let your model use apps on this Mac">
-          <PilotIcon /> Pilot <kbd>⌥Space</kbd>
+      <div className="side-nav" role="navigation" aria-label={tx("Features")}>
+        <button className="side-nav-item" onClick={p.onPilot} title={tx("Let your model use apps on this Mac")}>
+          <PilotIcon />{" "}{tx("Pilot")}{" "}<kbd>⌥Space</kbd>
         </button>
-        <button className="side-nav-item" onClick={p.onModels} title="Installed models, downloads, disk space">
-          <ModelsIcon /> Models
-        </button>
+        <button className="side-nav-item" onClick={p.onModels} title={tx("Installed models, downloads, disk space")}>
+          <ModelsIcon />{" "}{tx("Models")}</button>
         {p.onTests && (
-          <button className="side-nav-item" onClick={p.onTests} title="Compare models on your own prompts">
-            <TestsIcon /> Model tests
-          </button>
+          <button className="side-nav-item" onClick={p.onTests} title={tx("Compare models on your own prompts")}>
+            <TestsIcon />{" "}{tx("Model tests")}</button>
         )}
       </div>
-      <input ref={p.searchRef} className="search" placeholder="Search chats" value={p.query} onChange={(e) => p.onQuery(e.target.value)} />
+      <input ref={p.searchRef} className="search" placeholder={tx("Search chats")} value={p.query} onChange={(e) => p.onQuery(e.target.value)} />
 
       <div className="proj-section">
         <div className="group-label row">
-          <button className="link-plain" onClick={() => setShowProjects(!showProjects)}>{showProjects ? "▾" : "▸"} Projects</button>
+          <button className="link-plain" onClick={() => setShowProjects(!showProjects)}>{showProjects ? "▾" : "▸"}{" "}{tx("Projects")}</button>
           <span className="grow" />
-          <button className="link-plain" title="New project" onClick={p.onNewProject}>+</button>
+          <button className="link-plain" title={tx("New project")} onClick={p.onNewProject}>+</button>
         </div>
         {showProjects && (
           <>
             <div className={"conv" + (p.activeProject === null ? " active" : "")} onClick={() => p.onProject(null)}>
-              <span className="conv-title">All chats</span>
+              <span className="conv-title">{tx("All chats")}</span>
             </div>
             {p.projects.map((x) => (
               <div key={x.id} className={"conv" + (p.activeProject === x.id ? " active" : "")} onClick={() => p.onProject(x.id)}>
@@ -134,7 +133,7 @@ export default function Sidebar(p: Props) {
       </div>
 
       <nav className="conv-list">
-        {p.items.length === 0 && <div className="empty-list">{p.query ? "No matches" : "No chats yet"}</div>}
+        {p.items.length === 0 && <div className="empty-list">{p.query ? tx("No matches") : tx("No chats yet")}</div>}
         {group(p.items).map(([label, list]) => (
           <div key={label}>
             <div className="group-label">{label}</div>
@@ -155,20 +154,20 @@ export default function Sidebar(p: Props) {
                 ) : (
                   <>
                     <div className="conv-text">
-                      <div className="conv-title">{c.title || "Untitled"}</div>
+                      <div className="conv-title">{c.title || tx("Untitled")}</div>
                       {c.snippet && <div className="conv-snippet">{c.snippet}</div>}
                       {!p.activeProject && c.projectId && projName.get(c.projectId) && <div className="conv-snippet">{projName.get(c.projectId)}</div>}
                     </div>
                     {confirmDel === c.id ? (
                       <span className="conv-actions show">
-                        <button className="danger" onClick={(e) => { e.stopPropagation(); setConfirmDel(null); p.onDelete(c.id); }}>Delete</button>
-                        <button onClick={(e) => { e.stopPropagation(); setConfirmDel(null); }}>Cancel</button>
+                        <button className="danger" onClick={(e) => { e.stopPropagation(); setConfirmDel(null); p.onDelete(c.id); }}>{tx("Delete")}</button>
+                        <button onClick={(e) => { e.stopPropagation(); setConfirmDel(null); }}>{tx("Cancel")}</button>
                       </span>
                     ) : (
                       <span className={"conv-actions" + (moving === c.id ? " show" : "")}>
-                        <button title="Rename" onClick={(e) => { e.stopPropagation(); setDraft(c.title); setEditing(c.id); }}>✎</button>
-                        <button title="Move to project" onClick={(e) => { e.stopPropagation(); setMoving(moving === c.id ? null : c.id); }}>⇥</button>
-                        <button title="Delete" onClick={(e) => { e.stopPropagation(); setConfirmDel(c.id); }}>🗑</button>
+                        <button title={tx("Rename")} onClick={(e) => { e.stopPropagation(); setDraft(c.title); setEditing(c.id); }}>✎</button>
+                        <button title={tx("Move to project")} onClick={(e) => { e.stopPropagation(); setMoving(moving === c.id ? null : c.id); }}>⇥</button>
+                        <button title={tx("Delete")} onClick={(e) => { e.stopPropagation(); setConfirmDel(c.id); }}>🗑</button>
                       </span>
                     )}
                     {moving === c.id && (
@@ -184,10 +183,10 @@ export default function Sidebar(p: Props) {
       <div className="side-foot">
         <div className="side-logo" aria-hidden="true">O</div>
         <div className="side-foot-text">
-          <span className="side-foot-name">Owlbright</span>
-          <span className="side-foot-sub">Runs on this Mac</span>
+          <span className="side-foot-name">{tx("Owlbright")}</span>
+          <span className="side-foot-sub">{tx("Runs on this Mac")}</span>
         </div>
-        <button className="icon-btn" onClick={p.onSettings} title="Settings (⌘,)" aria-label="Settings">
+        <button className="icon-btn" onClick={p.onSettings} title={tx("Settings (⌘,)")} aria-label={tx("Settings")}>
           <GearIcon />
         </button>
       </div>

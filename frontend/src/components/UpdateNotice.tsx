@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, errText, onEvent } from "../api";
 import type { UpdateInfo } from "../types";
 
+import { tx } from "../i18n";
 const DISMISSED = "owlbright.update.dismissed";
 
 // UpdateNotice is the quiet line shown when a newer release is out.
@@ -21,20 +22,17 @@ export function UpdateNotice() {
   };
   return (
     <div className="banner info update-notice" role="status">
-      <span>
-        Owlbright {info.latest} is available. Update with: <code>{info.command}</code>
+      <span>{tx("Owlbright {latest} is available. Update with:", { latest: info.latest })}{" "}<code>{info.command}</code>
       </span>
       <span className="row gap0">
-        <button className="ghost small" onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+        <button className="ghost small" onClick={copy}>{copied ? tx("Copied") : tx("Copy")}</button>
         <button
           className="ghost small"
           onClick={() => {
             localStorage.setItem(DISMISSED, info.latest);
             setInfo(null);
           }}
-        >
-          Dismiss
-        </button>
+        >{tx("Dismiss")}</button>
       </span>
     </div>
   );
@@ -53,11 +51,11 @@ export function UpdateSettings({ off, onChange }: { off: boolean; onChange: (off
     setMsg("");
     try {
       const u = await api.checkForUpdate();
-      if (u.error) setMsg(`Couldn't check: ${u.error}`);
-      else if (u.available) setMsg(`Owlbright ${u.latest} is available. Update with: ${u.command}`);
-      else setMsg(`You have the latest version${u.latest ? ` (${u.latest})` : ""}.`);
+      if (u.error) setMsg(tx("Couldn't check: {error}", { error: u.error }));
+      else if (u.available) setMsg(tx("Owlbright {latest} is available. Update with: {command}", { latest: u.latest, command: u.command }));
+      else setMsg(tx("You have the latest version{v0}.", { v0: u.latest ? ` (${u.latest})` : "" }));
     } catch (e) {
-      setMsg(`Couldn't check: ${errText(e)}`);
+      setMsg(tx("Couldn't check: {e}", { e: errText(e) }));
     } finally {
       setBusy(false);
     }
@@ -65,14 +63,13 @@ export function UpdateSettings({ off, onChange }: { off: boolean; onChange: (off
   return (
     <div>
       <label className="check">
-        <input type="checkbox" checked={!off} onChange={(e) => onChange(!e.target.checked)} /> Check for updates once a day
-        <span className="muted small">&nbsp;(asks GitHub for the latest version; nothing about you is sent)</span>
+        <input type="checkbox" checked={!off} onChange={(e) => onChange(!e.target.checked)} />{" "}{tx("Check for updates once a day")}<span className="muted small">{tx("\u00a0(asks GitHub for the latest version; nothing about you is sent)")}</span>
       </label>
       <div className="row gap0">
         <button className="ghost small" disabled={busy} onClick={() => void check()}>
-          {busy ? "Checking…" : "Check now"}
+          {busy ? tx("Checking…") : tx("Check now")}
         </button>
-        <span className="muted small">&nbsp;{version ? `This is Owlbright ${version}. ` : ""}{msg}</span>
+        <span className="muted small">{"\u00a0"}{version ? tx("This is Owlbright {version}. ", { version }) : ""}{msg}</span>
       </div>
     </div>
   );

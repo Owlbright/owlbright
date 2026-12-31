@@ -1,3 +1,4 @@
+import { tx } from "../i18n";
 // Records the microphone as 16 kHz mono 16-bit WAV, the format whisper.cpp reads.
 export interface Recording {
   stop(): Promise<string>; // base64 WAV
@@ -7,7 +8,7 @@ export interface Recording {
 
 export async function startRecording(): Promise<Recording> {
   if (!navigator.mediaDevices?.getUserMedia) {
-    throw new Error("This window can't use the microphone. You can use macOS Dictation instead (press Fn twice).");
+    throw new Error(tx("This window can't use the microphone. You can use macOS Dictation instead (press Fn twice)."));
   }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
   const ctx = new AudioContext();

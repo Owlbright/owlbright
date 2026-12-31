@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { PilotAction, PilotRun, PilotWorkflow } from "../types";
 import { api, errText, onEvent } from "../api";
 
+import { tx } from "../i18n";
 // Save as workflow and Copy timings, shown under a run in History.
 export function RunExtras({ run }: { run: PilotRun }) {
   const [name, setName] = useState("");
@@ -11,7 +12,7 @@ export function RunExtras({ run }: { run: PilotRun }) {
   const copyTimings = async () => {
     try {
       await navigator.clipboard.writeText(await api.pilotTimings(run.id));
-      setNote("Timings copied.");
+      setNote(tx("Timings copied."));
     } catch (e) {
       setNote(errText(e));
     }
@@ -19,9 +20,7 @@ export function RunExtras({ run }: { run: PilotRun }) {
   return (
     <div className="row" style={{ flexWrap: "wrap" }}>
       {canSave && !saving && (
-        <button className="secondary" onClick={() => { setSaving(true); setName(run.task.slice(0, 40)); }}>
-          Save as workflow
-        </button>
+        <button className="secondary" onClick={() => { setSaving(true); setName(run.task.slice(0, 40)); }}>{tx("Save as workflow")}</button>
       )}
       {saving && (
         <form
@@ -37,19 +36,13 @@ export function RunExtras({ run }: { run: PilotRun }) {
             }
           }}
         >
-          <input className="grow" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Workflow name" />
-          <button className="primary" type="submit" disabled={!name.trim()}>
-            Save
-          </button>
-          <button className="link" type="button" onClick={() => setSaving(false)}>
-            Cancel
-          </button>
+          <input className="grow" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={tx("Workflow name")} />
+          <button className="primary" type="submit" disabled={!name.trim()}>{tx("Save")}</button>
+          <button className="link" type="button" onClick={() => setSaving(false)}>{tx("Cancel")}</button>
         </form>
       )}
       {(run.timings?.length ?? 0) > 0 && (
-        <button className="link small" onClick={() => void copyTimings()}>
-          Copy timings
-        </button>
+        <button className="link small" onClick={() => void copyTimings()}>{tx("Copy timings")}</button>
       )}
       {note && <span className="muted small">{note}</span>}
     </div>
@@ -67,12 +60,10 @@ export function Workflows({ canRun }: { canRun: boolean }) {
     api.pilotWorkflows().then(setList).catch(() => setList([]));
     return onEvent<PilotWorkflow[]>("pilot:workflows", setList);
   }, []);
-  if (!list) return <div className="muted small">Loading…</div>;
+  if (!list) return <div className="muted small">{tx("Loading…")}</div>;
   if (list.length === 0)
     return (
-      <div className="empty-note">
-        A workflow repeats a finished task's steps without asking the model. Open a task in History and choose Save as workflow.
-      </div>
+      <div className="empty-note">{tx("A workflow repeats a finished task's steps without asking the model. Open a task in History and choose Save as workflow.")}</div>
     );
   const update = async (wf: PilotWorkflow) => {
     try {
@@ -90,19 +81,16 @@ export function Workflows({ canRun }: { canRun: boolean }) {
   return (
     <div className="history">
       {err && <div className="error small">{err}</div>}
-      <span className="muted small">
-        Each step finds its button or field again by name. If something has changed, Pilot's model takes over from that step. Put a word in braces, like {"{client}"}, in typed
-        text to be asked for it each time.
-      </span>
+      <span className="muted small">{tx("Each step finds its button or field again by name. If something has changed, Pilot's model takes over from that step. Put a word in braces, like")}{" "}{tx("{client}")}{tx(", in typed text to be asked for it each time.")}</span>
       {list.map((wf) => (
         <div key={wf.id} className="history-row done">
           <button className="history-head" onClick={() => setOpen(open === wf.id ? "" : wf.id)} aria-expanded={open === wf.id}>
             <span className="grow ellipsis">{wf.name}</span>
-            <span className="muted small">{wf.steps.length} steps</span>
+            <span className="muted small">{tx("{length} steps", { length: wf.steps.length })}</span>
           </button>
           {open === wf.id && (
             <div className="history-body">
-              <p className="muted small">From: {wf.task}</p>
+              <p className="muted small">{tx("From: {task}", { task: wf.task })}</p>
               <ol>
                 {wf.steps.map((s, i) => {
                   const textKey = ["text", "body", "title", "subject", "url"].find((k) => typeof s.args?.[k] === "string");
@@ -116,17 +104,15 @@ export function Workflows({ canRun }: { canRun: boolean }) {
                             value={String(s.args[textKey])}
                             onChange={(e) => editText(wf, i, textKey, e.target.value)}
                             onBlur={() => void update(list.find((w) => w.id === wf.id) ?? wf)}
-                            aria-label={`Text for step ${i + 1}`}
+                            aria-label={tx("Text for step {v0}", { v0: i + 1 })}
                           />
                         )}
                       </span>
                       <button
                         className="link small danger"
                         onClick={() => void update({ ...wf, steps: wf.steps.filter((_, j) => j !== i) })}
-                        aria-label={`Remove step ${i + 1}`}
-                      >
-                        Remove
-                      </button>
+                        aria-label={tx("Remove step {v0}", { v0: i + 1 })}
+                      >{tx("Remove")}</button>
                     </li>
                   );
                 })}
@@ -139,16 +125,12 @@ export function Workflows({ canRun }: { canRun: boolean }) {
               ))}
               <div className="row">
                 <span className="grow" />
-                <button className="link danger" onClick={() => void api.pilotDeleteWorkflow(wf.id).then(() => setList(list.filter((w) => w.id !== wf.id)))}>
-                  Delete
-                </button>
+                <button className="link danger" onClick={() => void api.pilotDeleteWorkflow(wf.id).then(() => setList(list.filter((w) => w.id !== wf.id)))}>{tx("Delete")}</button>
                 <button
                   className="primary"
                   disabled={!canRun}
                   onClick={() => void api.pilotRunWorkflow(wf.id, values).catch((e) => setErr(errText(e)))}
-                >
-                  Run
-                </button>
+                >{tx("Run")}</button>
               </div>
             </div>
           )}

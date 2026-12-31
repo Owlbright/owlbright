@@ -4,6 +4,7 @@ import Composer, { type ComposerHandle } from "./Composer";
 import MessageView from "./MessageView";
 import { path } from "../lib/tree";
 
+import { tx } from "../i18n";
 interface Props {
   conv: Conversation | null;
   streamingIds: Set<string>;
@@ -50,11 +51,11 @@ export default function QuickAsk(p: Props) {
     <div className="modal-backdrop top" onMouseDown={p.onClose}>
       <div className="quick" onMouseDown={(e) => e.stopPropagation()}>
         <div className="quick-head">
-          <b>Quick ask</b>
+          <b>{tx("Quick ask")}</b>
           <span className="muted small">{p.modelName}</span>
           <span className="grow" />
-          {msgs.length > 0 && <button className="link" onClick={p.onOpenInChat}>Open in chat</button>}
-          <button className="icon-btn" onClick={p.onClose} title="Close (Esc)">×</button>
+          {msgs.length > 0 && <button className="link" onClick={p.onOpenInChat}>{tx("Open in chat")}</button>}
+          <button className="icon-btn" onClick={p.onClose} title={tx("Close (Esc)")}>×</button>
         </div>
         {msgs.length > 0 && (
           <div className="quick-thread" ref={scroller}>
@@ -63,7 +64,7 @@ export default function QuickAsk(p: Props) {
             ))}
           </div>
         )}
-        <Composer ref={composer} compact streaming={streaming} placeholder="Ask anything…" onSend={p.onSend} onStop={p.onStop} prompts={p.prompts} />
+        <Composer ref={composer} compact streaming={streaming} placeholder={tx("Ask anything…")} onSend={p.onSend} onStop={p.onStop} prompts={p.prompts} />
       </div>
     </div>
   );

@@ -1027,7 +1027,7 @@ final class Voice {
         if on || starting { return }
         starting = true
         recorder.enabled = record
-        bar.setStatus("Starting the microphone…")
+        bar.setStatus(L("Starting the microphone…"))
         // If macOS never answers the permission requests, say so instead of
         // sitting silent, so Owlbright can switch to whisper.
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
@@ -1100,7 +1100,7 @@ final class Voice {
         committed = ""
         recorder.reset()
         lastSound = Date()
-        bar.setStatus(bar.running ? "Listening. Say something to change the plan, or \"stop\"." : "Listening… just say what to do.")
+        bar.setStatus(bar.running ? L("Listening. Say something to change the plan, or \"stop\".") : L("Listening… just say what to do."))
         newSegment()
         timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in self?.tick() }
         bar.setListening(true)
@@ -1251,7 +1251,7 @@ func owlBackground(radius: CGFloat) -> NSVisualEffectView {
 }
 
 func owlButton(_ title: String, primary: Bool = false, target: AnyObject, action: Selector) -> NSButton {
-    let b = NSButton(title: title, target: target, action: action)
+    let b = NSButton(title: L(title), target: target, action: action)
     b.bezelStyle = .rounded
     b.controlSize = .large
     if primary { b.bezelColor = Owl.fill }
@@ -1335,12 +1335,12 @@ final class Bar: NSObject, NSTextFieldDelegate {
         mic.bezelStyle = .regularSquare
         mic.imagePosition = .imageOnly
         mic.symbolConfiguration = .init(pointSize: 15, weight: .medium)
-        mic.toolTip = "Listen (⌥Space). Hold ⌥⇧Space to talk."
+        mic.toolTip = L("Listen (⌥Space). Hold ⌥⇧Space to talk.")
         mic.setContentHuggingPriority(.required, for: .horizontal)
 
         go = owlButton("Go", primary: true, target: self, action: #selector(submit))
         stop = owlButton("Stop  esc", target: self, action: #selector(stopPressed))
-        stop.toolTip = "Stop Pilot (Esc, or say “stop”)"
+        stop.toolTip = L("Stop Pilot (Esc, or say “stop”)")
 
         let inputRow = NSStackView(views: [icon, field, mic, go, stop])
         inputRow.orientation = .horizontal
@@ -1420,6 +1420,7 @@ final class Bar: NSObject, NSTextFieldDelegate {
     }
 
     func setStatus(_ s: String) {
+        let s = L(s)
         status.stringValue = s
         status.isHidden = s.isEmpty
         if panel.isVisible { place() }
@@ -1495,13 +1496,13 @@ final class Bar: NSObject, NSTextFieldDelegate {
         stop.isHidden = !running
         go.isHidden = running
         go.keyEquivalent = running ? "" : "\r"
-        mic.image = NSImage(systemSymbolName: listening ? "mic.fill" : "mic", accessibilityDescription: listening ? "Stop listening" : "Listen")
+        mic.image = NSImage(systemSymbolName: listening ? "mic.fill" : "mic", accessibilityDescription: listening ? L("Stop listening") : L("Listen"))
         mic.contentTintColor = listening ? Owl.purple : .secondaryLabelColor
         let hint: String
         if running {
-            hint = listening ? "Listening… say something to change the plan" : "Add an instruction, or say it"
+            hint = listening ? L("Listening… say something to change the plan") : L("Add an instruction, or say it")
         } else {
-            hint = listening ? "Listening… just say what to do" : "What should I do? Hold ⌥⇧Space to talk"
+            hint = listening ? L("Listening… just say what to do") : L("What should I do? Hold ⌥⇧Space to talk")
         }
         field.placeholderAttributedString = NSAttributedString(string: hint, attributes: [
             .foregroundColor: NSColor.secondaryLabelColor, .font: NSFont.systemFont(ofSize: 15),
@@ -1598,9 +1599,9 @@ final class AskCard: NSObject {
         let allow = owlButton("Allow", primary: true, target: self, action: #selector(allowOnce))
         allow.keyEquivalent = "\r"
         inApp = owlButton("Allow in this app", target: self, action: #selector(allowApp))
-        inApp.toolTip = "Don't ask again in this app until the task ends"
+        inApp.toolTip = L("Don't ask again in this app until the task ends")
         let all = owlButton("Allow all", target: self, action: #selector(allowAll))
-        all.toolTip = "Don't ask again until the task ends"
+        all.toolTip = L("Don't ask again until the task ends")
         let skip = owlButton("Skip", target: self, action: #selector(skip))
         let stop = owlButton("Stop", target: self, action: #selector(stopTask))
         let row2 = NSStackView(views: [inApp, all])
@@ -1611,7 +1612,7 @@ final class AskCard: NSObject {
         row3.orientation = .horizontal
         row3.distribution = .fillEqually
         row3.spacing = 8
-        let hint = NSTextField(labelWithString: "Return allows. Esc stops. Or say “yes” or “no”.")
+        let hint = NSTextField(labelWithString: L("Return allows. Esc stops. Or say “yes” or “no”."))
         hint.font = .systemFont(ofSize: 11.5)
         hint.textColor = .tertiaryLabelColor
 
@@ -1640,14 +1641,14 @@ final class AskCard: NSObject {
 
     // "Allow: click “Send”?" reads better as a title and a line.
     func show(_ question: String, app: String, near point: CGPoint?, avoiding bar: NSRect) {
-        inApp.title = app.isEmpty ? "Allow in this app" : "Allow in \(app)"
+        inApp.title = app.isEmpty ? L("Allow in this app") : L("Allow in {app}").replacingOccurrences(of: "{app}", with: app)
         inApp.isHidden = app.isEmpty
         inApp.lineBreakMode = .byTruncatingTail
         var q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         if q.hasPrefix("Allow: ") {
             q.removeFirst("Allow: ".count)
             if q.hasSuffix("?") { q.removeLast() }
-            title.stringValue = "Allow this step?"
+            title.stringValue = L("Allow this step?")
             detail.stringValue = q.prefix(1).uppercased() + q.dropFirst()
             detail.isHidden = false
         } else {
@@ -2126,7 +2127,7 @@ final class ModeSwitch: NSObject {
         button.bezelStyle = .inline
         button.controlSize = .small
         button.font = .systemFont(ofSize: 11, weight: .semibold)
-        button.toolTip = "Pilot's mode. Click to switch: Drive uses the mouse and keyboard, Background never moves the pointer, Dry run only shows what it would do, Guide only points."
+        button.toolTip = L("Pilot's mode. Click to switch: Drive uses the mouse and keyboard, Background never moves the pointer, Dry run only shows what it would do, Guide only points.")
         button.setContentHuggingPriority(.required, for: .horizontal)
     }
 
@@ -2140,7 +2141,7 @@ final class ModeSwitch: NSObject {
     func set(mode: String, name: String) {
         install()
         self.mode = mode
-        button.title = name.isEmpty ? (names[mode] ?? "Drive") : name
+        button.title = L(name.isEmpty ? (names[mode] ?? "Drive") : name)
         button.contentTintColor = mode.isEmpty ? .secondaryLabelColor : Owl.soft
     }
 
@@ -2484,17 +2485,17 @@ func runScript(_ src: String) throws -> String {
 final class MenuBarItem: NSObject {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     let menu = NSMenu()
-    let state = NSMenuItem(title: "Pilot is ready", action: nil, keyEquivalent: "")
-    let stopItem = NSMenuItem(title: "Stop", action: nil, keyEquivalent: "")
+    let state = NSMenuItem(title: L("Pilot is ready"), action: nil, keyEquivalent: "")
+    let stopItem = NSMenuItem(title: L("Stop"), action: nil, keyEquivalent: "")
 
     override init() {
         super.init()
         state.isEnabled = false
-        let open = NSMenuItem(title: "Open Pilot  (⌥Space)", action: #selector(openBar), keyEquivalent: "")
+        let open = NSMenuItem(title: L("Open Pilot  (⌥Space)"), action: #selector(openBar), keyEquivalent: "")
         open.target = self
         stopItem.target = self
         stopItem.action = #selector(stop)
-        let main = NSMenuItem(title: "Open Owlbright", action: #selector(openMain), keyEquivalent: "")
+        let main = NSMenuItem(title: L("Open Owlbright"), action: #selector(openMain), keyEquivalent: "")
         main.target = self
         menu.items = [state, .separator(), open, stopItem, .separator(), main]
         menu.autoenablesItems = false
@@ -2505,16 +2506,16 @@ final class MenuBarItem: NSObject {
     func refresh() {
         let name: String
         if bar?.asking == true {
-            state.title = "Pilot needs you"
+            state.title = L("Pilot needs you")
             name = "exclamationmark.bubble.fill"
         } else if liveAudio?.liveOn == true {
-            state.title = "Pilot Live is on"
+            state.title = L("Pilot Live is on")
             name = "waveform.circle.fill"
         } else if bar?.running == true {
-            state.title = "Pilot is working"
+            state.title = L("Pilot is working")
             name = "cursorarrow.motionlines"
         } else {
-            state.title = "Pilot is ready"
+            state.title = L("Pilot is ready")
             name = "cursorarrow.rays"
         }
         let img = NSImage(systemSymbolName: name, accessibilityDescription: state.title)
@@ -2859,12 +2860,12 @@ func askExtras(_ args: [String: Any]) {
     }
     askImage?.isHidden = true
     let label = ((args["label"] as? String) ?? "").trimmingCharacters(in: .whitespaces)
-    let base = label.isEmpty ? "" : "On “\(label)”"
+    let base = label.isEmpty ? "" : L("On “{label}”").replacingOccurrences(of: "{label}", with: label)
     var left = (args["timeout"] as? NSNumber)?.intValue ?? 0
     func render() {
         var parts: [String] = []
         if !base.isEmpty { parts.append(base) }
-        if left > 0 { parts.append("Skipping in \(left) s unless you answer") }
+        if left > 0 { parts.append(L("Skipping in {n} s unless you answer").replacingOccurrences(of: "{n}", with: String(left))) }
         askNote?.stringValue = parts.joined(separator: " · ")
         askNote?.isHidden = parts.isEmpty
     }
@@ -2941,7 +2942,7 @@ extension Voice {
         recorder.reset()
         newSegment()
         bar.setPartial("")
-        bar.setStatus("Cleared. Say it again, or press Esc to close.")
+        bar.setStatus(L("Cleared. Say it again, or press Esc to close."))
     }
 }
 
@@ -3232,7 +3233,7 @@ extension Bar {
         b.symbolConfiguration = .init(pointSize: 15, weight: .medium)
         b.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Live mode")
         b.contentTintColor = .secondaryLabelColor
-        b.toolTip = "Live mode: talk while Pilot watches the screen and works (off)"
+        b.toolTip = L("Live mode: talk while Pilot watches the screen and works (off)")
         b.identifier = NSUserInterfaceItemIdentifier("live")
         b.setContentHuggingPriority(.required, for: .horizontal)
         row.insertArrangedSubview(b, at: i)
@@ -3247,8 +3248,8 @@ extension Bar {
         let on = liveAudio?.liveOn == true
         b.image = NSImage(systemSymbolName: on ? "waveform.circle.fill" : "waveform.circle", accessibilityDescription: "Live mode")
         b.contentTintColor = on ? Owl.ok : .secondaryLabelColor
-        b.toolTip = on ? "Live mode is on: your voice and screen go to the Live model. Click or press Esc to turn it off."
-                       : "Live mode: talk while Pilot watches the screen and works (off)"
+        b.toolTip = on ? L("Live mode is on: your voice and screen go to the Live model. Click or press Esc to turn it off.")
+                       : L("Live mode: talk while Pilot watches the screen and works (off)")
     }
 
     @objc func liveToggle() { emit("live_toggle") }
@@ -3544,12 +3545,23 @@ enum Secrets {
 // ("click", an open quote, "and") wait much longer; answers like "yes" are
 // quick. Kept free of audio code so --selftest can check it.
 enum SpeechBoundary {
-    static let quick: Set<String> = ["yes", "yeah", "yep", "no", "nope", "stop", "allow", "skip", "cancel", "ok", "okay", "allow all", "go ahead", "do it", "don't"]
-    static let trailing: Set<String> = ["and", "then", "to", "with", "the", "a", "an", "for", "of", "in", "on", "that", "but", "or", "so", "my", "from", "into", "called", "named", "about", "at", "also", "um", "uh", "like",
-                                        "wait", "actually", "mean", "instead", "sorry", "no"]
-    static let loneVerbs: Set<String> = ["click", "open", "type", "press", "go", "search", "find", "write", "send", "select", "show", "make", "create", "add", "delete", "move", "copy", "paste", "close", "scroll", "put", "set", "change", "reply", "email", "call", "tell", "say", "drag"]
+    static let quick: Set<String> = ["yes", "yeah", "yep", "no", "nope", "stop", "allow", "skip", "cancel", "ok", "okay", "allow all", "go ahead", "do it",
+        "don't", "oui", "non", "arrête", "annule", "vas-y", "d'accord", "sí", "para", "cancela", "vale", "sim", "não", "pare",
+        "sì", "basta", "ferma", "annulla", "va bene", "ja", "nein", "stopp", "abbrechen", "klar"]
+    static let trailing: Set<String> = ["and", "then", "to", "with", "the", "a", "an", "for", "of", "in", "on", "that", "but", "or",
+        "so", "my", "from", "into", "called", "named", "about", "at", "also", "um", "uh", "like", "wait", "actually",
+        "mean", "instead", "sorry", "no", "et", "puis", "pour", "avec", "le", "la", "les", "un", "une", "de",
+        "du", "des", "à", "dans", "sur", "que", "mais", "ou", "y", "luego", "para", "con", "el", "los",
+        "las", "una", "en", "pero", "o", "e", "depois", "com", "os", "as", "uma", "na", "mas", "poi",
+        "per", "il", "lo", "gli", "di", "ma", "und", "dann", "zu", "mit", "der", "die", "das", "ein",
+        "eine", "für", "von", "im", "auf", "aber", "oder"]
+    static let loneVerbs: Set<String> = ["click", "open", "type", "press", "go", "search", "find", "write", "send", "select", "show", "make", "create", "add",
+        "delete", "move", "copy", "paste", "close", "scroll", "put", "set", "change", "reply", "email", "call", "tell", "say",
+        "drag", "clique", "ouvre", "tape", "écris", "cherche", "envoie", "haz", "abre", "escribe", "busca", "envía", "clica", "abra",
+        "escreva", "apri", "scrivi", "cerca", "invia", "klicke", "klick", "öffne", "schreib", "schreibe", "suche", "sende"]
     static let command = try! NSRegularExpression(pattern: #"^(scroll (up|down|left|right)( a bit| a little| more)?|(a bit|a little|a lot) more|more|next tab|previous tab|close (the |this )?tab|new tab|go back|go forward|show numbers|hide numbers|(click|tap) (on )?\d+|press (cmd|command|ctrl|control|option|alt|shift|return|enter|escape|esc|tab|space|delete|up|down|left|right)(\+\w+)*|undo|redo|copy|paste|select all|page (up|down)|zoom (in|out)|background mode|foreground mode)$"#)
-    static let dictation: Set<String> = ["type", "write", "note", "email", "message", "reply", "tell", "say", "draft"]
+    static let dictation: Set<String> = ["type", "write", "note", "email", "message", "reply", "tell", "say", "draft", "tape", "écris", "écrire", "réponds", "escribe",
+        "responde", "escreva", "digite", "responda", "scrivi", "rispondi", "schreib", "schreibe", "antworte", "tippe"]
 
     static func clean(_ t: String) -> String {
         t.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
@@ -3645,8 +3657,8 @@ final class PermHelp: NSObject {
     func show(pane: String) {
         self.pane = pane
         if panel == nil { build() }
-        let what = pane == "screen" ? "Screen & System Audio Recording" : "the list"
-        label.stringValue = "Drag Owlbright Pilot into \(what), then turn its switch on.\nAlready on but not working? Reset and reopen."
+        let what = pane == "screen" ? L("Screen & System Audio Recording") : L("the list")
+        label.stringValue = L("Drag Owlbright Pilot into {what}, then turn its switch on.\nAlready on but not working? Reset and reopen.").replacingOccurrences(of: "{what}", with: what)
         place()
         panel?.orderFrontRegardless()
         timer?.invalidate()
@@ -3670,10 +3682,10 @@ final class PermHelp: NSObject {
         p.hidesOnDeactivate = false
         let v = NSView(frame: p.contentView!.bounds)
         let tile = DragTile(frame: NSRect(x: 12, y: 16, width: 64, height: 64))
-        tile.toolTip = "Drag this into the list in System Settings"
+        tile.toolTip = L("Drag this into the list in System Settings")
         label.frame = NSRect(x: 88, y: 40, width: 260, height: 44)
         label.font = .systemFont(ofSize: 12)
-        let reset = NSButton(title: "Reset and reopen", target: self, action: #selector(resetTapped))
+        let reset = NSButton(title: L("Reset and reopen"), target: self, action: #selector(resetTapped))
         reset.bezelStyle = .rounded
         reset.frame = NSRect(x: 84, y: 8, width: 150, height: 28)
         v.addSubview(tile); v.addSubview(label); v.addSubview(reset)
@@ -3715,6 +3727,9 @@ func runSelfTest() -> Never {
         print((ok ? "ok   " : "FAIL ") + what)
         if !ok { bad += 1 }
     }
+    let sizes = Set(HelperText.table.values.map(\.count))
+    expect(HelperText.table.count == 5 && sizes.count == 1, "bar text in five languages, same size")
+    expect(HelperText.table["fr"]?["Allow"] == "Autoriser" && HelperText.table["de"]?["Skip"] == "Überspringen", "bar text lookups")
     let p = SpeechBoundary.pause
     expect(p("scroll down") < 0.6, "a complete short command ends fast")
     expect(p("click 3") < 0.6, "click with a number ends fast")
@@ -3746,3 +3761,250 @@ func runSelfTest() -> Never {
     print(bad == 0 ? "all passed" : "\(bad) failed")
     exit(bad == 0 ? 0 : 1)
 }
+
+// MARK: - Interface language
+
+// The bar, approval card, menu and permission panel in the app's language,
+// which Owlbright passes as --lang. Text Go sends (statuses, mode names) is
+// looked up too; anything not in the table stays as it is.
+enum HelperText {
+    static let lang: String = {
+        let a = CommandLine.arguments
+        if let i = a.firstIndex(of: "--lang"), i + 1 < a.count { return a[i + 1] }
+        return "en"
+    }()
+    static let table: [String: [String: String]] = [
+        "fr": [
+            "Starting the microphone…": "Démarrage du micro…",
+            "Listening. Say something to change the plan, or \"stop\".": "J'écoute. Dites quelque chose pour changer le plan, ou « stop ».",
+            "Listening… just say what to do.": "J'écoute… dites simplement quoi faire.",
+            "Listen (⌥Space). Hold ⌥⇧Space to talk.": "Écouter (⌥Espace). Maintenez ⌥⇧Espace pour parler.",
+            "Go": "Go",
+            "Stop  esc": "Arrêter  esc",
+            "Stop Pilot (Esc, or say “stop”)": "Arrêter Pilot (Esc, ou dites « stop »)",
+            "Stop listening": "Arrêter l'écoute",
+            "Listen": "Écouter",
+            "Listening… say something to change the plan": "J'écoute… dites quelque chose pour changer le plan",
+            "Add an instruction, or say it": "Ajoutez une consigne, ou dites-la",
+            "Listening… just say what to do": "J'écoute… dites simplement quoi faire",
+            "What should I do? Hold ⌥⇧Space to talk": "Que dois-je faire ? Maintenez ⌥⇧Espace pour parler",
+            "Allow": "Autoriser",
+            "Allow in this app": "Autoriser dans cette app",
+            "Allow in {app}": "Autoriser dans {app}",
+            "Don't ask again in this app until the task ends": "Ne plus demander dans cette app jusqu'à la fin de la tâche",
+            "Allow all": "Tout autoriser",
+            "Don't ask again until the task ends": "Ne plus demander jusqu'à la fin de la tâche",
+            "Skip": "Passer",
+            "Stop": "Arrêter",
+            "Allow this step?": "Autoriser cette étape ?",
+            "Return allows. Esc stops. Or say “yes” or “no”.": "Retour autorise. Esc arrête. Ou dites « oui » ou « non ».",
+            "Drive": "Pilotage",
+            "Background": "Arrière-plan",
+            "Dry run": "Simulation",
+            "Guide": "Guide",
+            "Pilot's mode. Click to switch: Drive uses the mouse and keyboard, Background never moves the pointer, Dry run only shows what it would do, Guide only points.": "Mode de Pilot. Cliquez pour changer : Pilotage utilise la souris et le clavier, Arrière-plan ne bouge jamais le pointeur, Simulation montre seulement ce qu'il ferait, Guide se contente de montrer.",
+            "Pilot needs you": "Pilot a besoin de vous",
+            "Pilot Live is on": "Pilot Live est actif",
+            "Pilot is working": "Pilot travaille",
+            "Pilot is ready": "Pilot est prêt",
+            "Open Pilot  (⌥Space)": "Ouvrir Pilot  (⌥Espace)",
+            "Open Owlbright": "Ouvrir Owlbright",
+            "Cleared. Say it again, or press Esc to close.": "Effacé. Répétez, ou appuyez sur Esc pour fermer.",
+            "Screen & System Audio Recording": "Enregistrement de l'écran et de l'audio système",
+            "the list": "la liste",
+            "Drag Owlbright Pilot into {what}, then turn its switch on.\nAlready on but not working? Reset and reopen.": "Faites glisser Owlbright Pilot dans {what}, puis activez son interrupteur.\nDéjà activé mais ça ne marche pas ? Réinitialisez et rouvrez.",
+            "Reset and reopen": "Réinitialiser et rouvrir",
+            "Drag this into the list in System Settings": "Faites glisser ceci dans la liste des Réglages Système",
+            "On “{label}”": "Sur « {label} »",
+            "Skipping in {n} s unless you answer": "Ignoré dans {n} s sans réponse",
+            "Live mode: talk while Pilot watches the screen and works (off)": "Mode Live : parlez pendant que Pilot regarde l'écran et travaille (désactivé)",
+            "Live mode is on: your voice and screen go to the Live model. Click or press Esc to turn it off.": "Le mode Live est actif : votre voix et votre écran vont au modèle Live. Cliquez ou appuyez sur Esc pour l'arrêter.",
+        ],
+        "es": [
+            "Starting the microphone…": "Iniciando el micrófono…",
+            "Listening. Say something to change the plan, or \"stop\".": "Te escucho. Di algo para cambiar el plan, o \"para\".",
+            "Listening… just say what to do.": "Te escucho… di qué hacer.",
+            "Listen (⌥Space). Hold ⌥⇧Space to talk.": "Escuchar (⌥Espacio). Mantén ⌥⇧Espacio para hablar.",
+            "Go": "Ir",
+            "Stop  esc": "Parar  esc",
+            "Stop Pilot (Esc, or say “stop”)": "Parar Pilot (Esc, o di “para”)",
+            "Stop listening": "Dejar de escuchar",
+            "Listen": "Escuchar",
+            "Listening… say something to change the plan": "Te escucho… di algo para cambiar el plan",
+            "Add an instruction, or say it": "Añade una instrucción, o dila",
+            "Listening… just say what to do": "Te escucho… di qué hacer",
+            "What should I do? Hold ⌥⇧Space to talk": "¿Qué hago? Mantén ⌥⇧Espacio para hablar",
+            "Allow": "Permitir",
+            "Allow in this app": "Permitir en esta app",
+            "Allow in {app}": "Permitir en {app}",
+            "Don't ask again in this app until the task ends": "No volver a preguntar en esta app hasta que acabe la tarea",
+            "Allow all": "Permitir todo",
+            "Don't ask again until the task ends": "No volver a preguntar hasta que acabe la tarea",
+            "Skip": "Saltar",
+            "Stop": "Parar",
+            "Allow this step?": "¿Permitir este paso?",
+            "Return allows. Esc stops. Or say “yes” or “no”.": "Retorno permite. Esc para. O di “sí” o “no”.",
+            "Drive": "Control",
+            "Background": "Segundo plano",
+            "Dry run": "Simulación",
+            "Guide": "Guía",
+            "Pilot's mode. Click to switch: Drive uses the mouse and keyboard, Background never moves the pointer, Dry run only shows what it would do, Guide only points.": "Modo de Pilot. Haz clic para cambiar: Control usa el ratón y el teclado, Segundo plano nunca mueve el puntero, Simulación solo muestra lo que haría, Guía solo señala.",
+            "Pilot needs you": "Pilot te necesita",
+            "Pilot Live is on": "Pilot Live está activado",
+            "Pilot is working": "Pilot está trabajando",
+            "Pilot is ready": "Pilot está listo",
+            "Open Pilot  (⌥Space)": "Abrir Pilot  (⌥Espacio)",
+            "Open Owlbright": "Abrir Owlbright",
+            "Cleared. Say it again, or press Esc to close.": "Borrado. Repítelo, o pulsa Esc para cerrar.",
+            "Screen & System Audio Recording": "Grabación de pantalla y audio del sistema",
+            "the list": "la lista",
+            "Drag Owlbright Pilot into {what}, then turn its switch on.\nAlready on but not working? Reset and reopen.": "Arrastra Owlbright Pilot a {what} y activa su interruptor.\n¿Ya está activado pero no funciona? Restablece y vuelve a abrir.",
+            "Reset and reopen": "Restablecer y reabrir",
+            "Drag this into the list in System Settings": "Arrastra esto a la lista de Ajustes del Sistema",
+            "On “{label}”": "En “{label}”",
+            "Skipping in {n} s unless you answer": "Se salta en {n} s si no respondes",
+            "Live mode: talk while Pilot watches the screen and works (off)": "Modo Live: habla mientras Pilot mira la pantalla y trabaja (desactivado)",
+            "Live mode is on: your voice and screen go to the Live model. Click or press Esc to turn it off.": "El modo Live está activado: tu voz y tu pantalla van al modelo Live. Haz clic o pulsa Esc para desactivarlo.",
+        ],
+        "pt": [
+            "Starting the microphone…": "Iniciando o microfone…",
+            "Listening. Say something to change the plan, or \"stop\".": "Ouvindo. Diga algo para mudar o plano, ou \"pare\".",
+            "Listening… just say what to do.": "Ouvindo… é só dizer o que fazer.",
+            "Listen (⌥Space). Hold ⌥⇧Space to talk.": "Ouvir (⌥Espaço). Segure ⌥⇧Espaço para falar.",
+            "Go": "Ir",
+            "Stop  esc": "Parar  esc",
+            "Stop Pilot (Esc, or say “stop”)": "Parar o Pilot (Esc, ou diga “pare”)",
+            "Stop listening": "Parar de ouvir",
+            "Listen": "Ouvir",
+            "Listening… say something to change the plan": "Ouvindo… diga algo para mudar o plano",
+            "Add an instruction, or say it": "Adicione uma instrução, ou diga",
+            "Listening… just say what to do": "Ouvindo… é só dizer o que fazer",
+            "What should I do? Hold ⌥⇧Space to talk": "O que devo fazer? Segure ⌥⇧Espaço para falar",
+            "Allow": "Permitir",
+            "Allow in this app": "Permitir neste app",
+            "Allow in {app}": "Permitir no {app}",
+            "Don't ask again in this app until the task ends": "Não perguntar de novo neste app até a tarefa terminar",
+            "Allow all": "Permitir tudo",
+            "Don't ask again until the task ends": "Não perguntar de novo até a tarefa terminar",
+            "Skip": "Pular",
+            "Stop": "Parar",
+            "Allow this step?": "Permitir esta etapa?",
+            "Return allows. Esc stops. Or say “yes” or “no”.": "Return permite. Esc para. Ou diga “sim” ou “não”.",
+            "Drive": "Controle",
+            "Background": "Segundo plano",
+            "Dry run": "Simulação",
+            "Guide": "Guia",
+            "Pilot's mode. Click to switch: Drive uses the mouse and keyboard, Background never moves the pointer, Dry run only shows what it would do, Guide only points.": "Modo do Pilot. Clique para mudar: Controle usa o mouse e o teclado, Segundo plano nunca move o ponteiro, Simulação só mostra o que faria, Guia só aponta.",
+            "Pilot needs you": "O Pilot precisa de você",
+            "Pilot Live is on": "O Pilot Live está ativado",
+            "Pilot is working": "O Pilot está trabalhando",
+            "Pilot is ready": "O Pilot está pronto",
+            "Open Pilot  (⌥Space)": "Abrir o Pilot  (⌥Espaço)",
+            "Open Owlbright": "Abrir o Owlbright",
+            "Cleared. Say it again, or press Esc to close.": "Apagado. Diga de novo, ou pressione Esc para fechar.",
+            "Screen & System Audio Recording": "Gravação de Tela e Áudio do Sistema",
+            "the list": "a lista",
+            "Drag Owlbright Pilot into {what}, then turn its switch on.\nAlready on but not working? Reset and reopen.": "Arraste o Owlbright Pilot para {what} e ative a chave.\nJá está ativado mas não funciona? Redefina e reabra.",
+            "Reset and reopen": "Redefinir e reabrir",
+            "Drag this into the list in System Settings": "Arraste isto para a lista nos Ajustes do Sistema",
+            "On “{label}”": "Em “{label}”",
+            "Skipping in {n} s unless you answer": "Será pulado em {n} s se você não responder",
+            "Live mode: talk while Pilot watches the screen and works (off)": "Modo Live: fale enquanto o Pilot olha a tela e trabalha (desativado)",
+            "Live mode is on: your voice and screen go to the Live model. Click or press Esc to turn it off.": "O modo Live está ativado: sua voz e sua tela vão para o modelo Live. Clique ou pressione Esc para desativar.",
+        ],
+        "it": [
+            "Starting the microphone…": "Avvio del microfono…",
+            "Listening. Say something to change the plan, or \"stop\".": "Ti ascolto. Di' qualcosa per cambiare il piano, o \"basta\".",
+            "Listening… just say what to do.": "Ti ascolto… di' cosa fare.",
+            "Listen (⌥Space). Hold ⌥⇧Space to talk.": "Ascolta (⌥Spazio). Tieni premuto ⌥⇧Spazio per parlare.",
+            "Go": "Vai",
+            "Stop  esc": "Ferma  esc",
+            "Stop Pilot (Esc, or say “stop”)": "Ferma Pilot (Esc, o di' “basta”)",
+            "Stop listening": "Smetti di ascoltare",
+            "Listen": "Ascolta",
+            "Listening… say something to change the plan": "Ti ascolto… di' qualcosa per cambiare il piano",
+            "Add an instruction, or say it": "Aggiungi un'istruzione, o dilla",
+            "Listening… just say what to do": "Ti ascolto… di' cosa fare",
+            "What should I do? Hold ⌥⇧Space to talk": "Cosa devo fare? Tieni premuto ⌥⇧Spazio per parlare",
+            "Allow": "Consenti",
+            "Allow in this app": "Consenti in questa app",
+            "Allow in {app}": "Consenti in {app}",
+            "Don't ask again in this app until the task ends": "Non chiedere più in questa app fino alla fine dell'attività",
+            "Allow all": "Consenti tutto",
+            "Don't ask again until the task ends": "Non chiedere più fino alla fine dell'attività",
+            "Skip": "Salta",
+            "Stop": "Ferma",
+            "Allow this step?": "Consentire questo passaggio?",
+            "Return allows. Esc stops. Or say “yes” or “no”.": "Invio consente. Esc ferma. Oppure di' “sì” o “no”.",
+            "Drive": "Guida",
+            "Background": "In background",
+            "Dry run": "Simulazione",
+            "Guide": "Indica",
+            "Pilot's mode. Click to switch: Drive uses the mouse and keyboard, Background never moves the pointer, Dry run only shows what it would do, Guide only points.": "Modalità di Pilot. Fai clic per cambiare: Guida usa mouse e tastiera, In background non muove mai il puntatore, Simulazione mostra solo cosa farebbe, Indica si limita a indicare.",
+            "Pilot needs you": "Pilot ha bisogno di te",
+            "Pilot Live is on": "Pilot Live è attivo",
+            "Pilot is working": "Pilot sta lavorando",
+            "Pilot is ready": "Pilot è pronto",
+            "Open Pilot  (⌥Space)": "Apri Pilot  (⌥Spazio)",
+            "Open Owlbright": "Apri Owlbright",
+            "Cleared. Say it again, or press Esc to close.": "Cancellato. Ripetilo, o premi Esc per chiudere.",
+            "Screen & System Audio Recording": "Registrazione schermo e audio di sistema",
+            "the list": "l'elenco",
+            "Drag Owlbright Pilot into {what}, then turn its switch on.\nAlready on but not working? Reset and reopen.": "Trascina Owlbright Pilot in {what}, poi attiva il suo interruttore.\nGià attivo ma non funziona? Reimposta e riapri.",
+            "Reset and reopen": "Reimposta e riapri",
+            "Drag this into the list in System Settings": "Trascina questo nell'elenco di Impostazioni di Sistema",
+            "On “{label}”": "Su “{label}”",
+            "Skipping in {n} s unless you answer": "Salto tra {n} s se non rispondi",
+            "Live mode: talk while Pilot watches the screen and works (off)": "Modalità Live: parla mentre Pilot guarda lo schermo e lavora (disattivata)",
+            "Live mode is on: your voice and screen go to the Live model. Click or press Esc to turn it off.": "La modalità Live è attiva: la tua voce e lo schermo vanno al modello Live. Fai clic o premi Esc per disattivarla.",
+        ],
+        "de": [
+            "Starting the microphone…": "Mikrofon wird gestartet…",
+            "Listening. Say something to change the plan, or \"stop\".": "Ich höre zu. Sag etwas, um den Plan zu ändern, oder \"stopp\".",
+            "Listening… just say what to do.": "Ich höre zu… sag einfach, was zu tun ist.",
+            "Listen (⌥Space). Hold ⌥⇧Space to talk.": "Zuhören (⌥Leertaste). Halte ⌥⇧Leertaste zum Sprechen.",
+            "Go": "Los",
+            "Stop  esc": "Stopp  esc",
+            "Stop Pilot (Esc, or say “stop”)": "Pilot stoppen (Esc, oder sag „stopp“)",
+            "Stop listening": "Zuhören beenden",
+            "Listen": "Zuhören",
+            "Listening… say something to change the plan": "Ich höre zu… sag etwas, um den Plan zu ändern",
+            "Add an instruction, or say it": "Füge eine Anweisung hinzu, oder sag sie",
+            "Listening… just say what to do": "Ich höre zu… sag einfach, was zu tun ist",
+            "What should I do? Hold ⌥⇧Space to talk": "Was soll ich tun? Halte ⌥⇧Leertaste zum Sprechen",
+            "Allow": "Erlauben",
+            "Allow in this app": "In dieser App erlauben",
+            "Allow in {app}": "In {app} erlauben",
+            "Don't ask again in this app until the task ends": "In dieser App bis zum Ende der Aufgabe nicht mehr fragen",
+            "Allow all": "Alles erlauben",
+            "Don't ask again until the task ends": "Bis zum Ende der Aufgabe nicht mehr fragen",
+            "Skip": "Überspringen",
+            "Stop": "Stopp",
+            "Allow this step?": "Diesen Schritt erlauben?",
+            "Return allows. Esc stops. Or say “yes” or “no”.": "Return erlaubt. Esc stoppt. Oder sag „ja“ oder „nein“.",
+            "Drive": "Steuern",
+            "Background": "Hintergrund",
+            "Dry run": "Probelauf",
+            "Guide": "Zeigen",
+            "Pilot's mode. Click to switch: Drive uses the mouse and keyboard, Background never moves the pointer, Dry run only shows what it would do, Guide only points.": "Pilot-Modus. Klicken zum Wechseln: Steuern nutzt Maus und Tastatur, Hintergrund bewegt nie den Zeiger, Probelauf zeigt nur, was passieren würde, Zeigen zeigt nur.",
+            "Pilot needs you": "Pilot braucht dich",
+            "Pilot Live is on": "Pilot Live ist an",
+            "Pilot is working": "Pilot arbeitet",
+            "Pilot is ready": "Pilot ist bereit",
+            "Open Pilot  (⌥Space)": "Pilot öffnen  (⌥Leertaste)",
+            "Open Owlbright": "Owlbright öffnen",
+            "Cleared. Say it again, or press Esc to close.": "Gelöscht. Sag es noch einmal oder drück Esc zum Schließen.",
+            "Screen & System Audio Recording": "Bildschirm- & Systemaudioaufnahme",
+            "the list": "die Liste",
+            "Drag Owlbright Pilot into {what}, then turn its switch on.\nAlready on but not working? Reset and reopen.": "Zieh Owlbright Pilot in {what} und schalte ihn ein.\nSchon an, aber es geht nicht? Zurücksetzen und neu öffnen.",
+            "Reset and reopen": "Zurücksetzen und neu öffnen",
+            "Drag this into the list in System Settings": "Zieh das in die Liste in den Systemeinstellungen",
+            "On “{label}”": "Auf „{label}“",
+            "Skipping in {n} s unless you answer": "Wird in {n} s übersprungen, wenn du nicht antwortest",
+            "Live mode: talk while Pilot watches the screen and works (off)": "Live-Modus: sprich, während Pilot den Bildschirm sieht und arbeitet (aus)",
+            "Live mode is on: your voice and screen go to the Live model. Click or press Esc to turn it off.": "Der Live-Modus ist an: Stimme und Bildschirm gehen an das Live-Modell. Klick oder drück Esc zum Ausschalten.",
+        ],
+    ]
+}
+
+func L(_ s: String) -> String { HelperText.table[HelperText.lang]?[s] ?? s }

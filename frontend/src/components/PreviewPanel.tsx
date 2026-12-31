@@ -3,6 +3,7 @@ import { isDark } from "../theme";
 import type { RunResult } from "../types";
 import { api, errText } from "../api";
 
+import { tx } from "../i18n";
 export type PanelItem = { kind: "preview" | "run"; lang: string; code: string };
 
 // Side panel that previews HTML, SVG and Mermaid, or runs Python and Go in a
@@ -17,13 +18,11 @@ export default function PreviewPanel({ item, onClose }: { item: PanelItem; onClo
         <b className="grow">{title}</b>
         <div className="seg small">
           <button className={tab === "view" ? "on" : ""} onClick={() => setTab("view")}>
-            {item.kind === "run" ? "Output" : "Preview"}
+            {item.kind === "run" ? tx("Output") : tx("Preview")}
           </button>
-          <button className={tab === "code" ? "on" : ""} onClick={() => setTab("code")}>
-            Code
-          </button>
+          <button className={tab === "code" ? "on" : ""} onClick={() => setTab("code")}>{tx("Code")}</button>
         </div>
-        <button className="icon-btn" onClick={onClose} aria-label="Close panel">
+        <button className="icon-btn" onClick={onClose} aria-label={tx("Close panel")}>
           ✕
         </button>
       </div>
@@ -37,7 +36,7 @@ export default function PreviewPanel({ item, onClose }: { item: PanelItem; onClo
         ) : (
           <iframe
             className="side-frame"
-            title="Preview"
+            title={tx("Preview")}
             sandbox="allow-scripts"
             srcDoc={item.lang === "svg" || item.lang === "xml" ? `<!doctype html><body style="margin:0;display:grid;place-items:center;min-height:100vh">${item.code}</body>` : item.code}
           />
@@ -68,28 +67,21 @@ function Runner({ item }: { item: PanelItem }) {
   };
   return (
     <div className="runner">
-      <div className="run-note">
-        Runs on your Mac in a sandbox: no internet, no access to your files outside a scratch folder, stopped after 30 seconds. Only run code you're comfortable with.
-      </div>
+      <div className="run-note">{tx("Runs on your Mac in a sandbox: no internet, no access to your files outside a scratch folder, stopped after 30 seconds. Only run code you're comfortable with.")}</div>
       <button className="primary" disabled={busy} onClick={() => void run()}>
-        {busy ? "Running…" : res ? "Run again" : "Run"}
+        {busy ? tx("Running…") : res ? tx("Run again") : tx("Run")}
       </button>
       {err && <div className="error small">{err}</div>}
       {res && (
         <div className="run-out">
           <div className="muted small">
-            {res.timedOut ? "Stopped after 30 seconds" : `Exit code ${res.exitCode}`} · {res.durationMs} ms
-            {res.truncated ? " · output cut" : ""}
+            {res.timedOut ? tx("Stopped after 30 seconds") : tx("Exit code {exitCode}", { exitCode: res.exitCode })}{" "}{tx("· {durationMs} ms", { durationMs: res.durationMs })}{res.truncated ? tx(" · output cut") : ""}
           </div>
           {res.stdout && <pre className="out">{res.stdout}</pre>}
           {res.stderr && <pre className="out err">{res.stderr}</pre>}
-          {!res.stdout && !res.stderr && <div className="muted small">No output.</div>}
+          {!res.stdout && !res.stderr && <div className="muted small">{tx("No output.")}</div>}
           {res.files.length > 0 && (
-            <div className="muted small">
-              Files written: {res.files.join(", ")}{" "}
-              <button className="link small" onClick={() => void api.revealPath(res.folder + "/" + res.files[0])}>
-                Show in Finder
-              </button>
+            <div className="muted small">{tx("Files written: {v1}{v2}", { v1: res.files.join(", "), v2: " " })}<button className="link small" onClick={() => void api.revealPath(res.folder + "/" + res.files[0])}>{tx("Show in Finder")}</button>
             </div>
           )}
         </div>
@@ -125,7 +117,7 @@ function MermaidView({ code }: { code: string }) {
   }, [code]);
   return (
     <>
-      {err && <div className="error small">This diagram has an error: {err}</div>}
+      {err && <div className="error small">{tx("This diagram has an error: {err}", { err })}</div>}
       <div className="mermaid-box" ref={box} />
     </>
   );

@@ -500,7 +500,7 @@ func (a *App) phoneSend(w http.ResponseWriter, r *http.Request, dev PairedDevice
 		}
 		col := &collector{onText: func(t string) { send(map[string]any{"type": "delta", "text": t}) }}
 		send(map[string]any{"type": "status", "text": ""})
-		done := NewChatService(col.emit).run(ctx, ep, opt, buildMessages(withToday(opt.System, time.Now()), append(history, user)), "phone")
+		done := NewChatService(col.emit).run(ctx, ep, opt, buildMessages(withLanguage(withToday(opt.System, time.Now()), a.replyLanguage()), append(history, user)), "phone")
 		release()
 		reply.Content, reply.Stats, reply.Error = col.text(), done.Stats, done.Error
 		if done.Model != "" {

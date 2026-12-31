@@ -4,6 +4,7 @@ import type { PhoneStatus, Project, Schedule, ScheduleInfo, Settings, VoiceStatu
 import { api, errText, newId, onEvent } from "../api";
 import { fmtBytes, timeAgo, timeUntil } from "../lib/format";
 
+import { tx } from "../i18n";
 type SP = { s: Settings; setS: (s: Settings) => void };
 
 // ---------- Voice ----------
@@ -22,8 +23,8 @@ export function VoiceSettings({ s, setS }: SP) {
   const modelChanged = vs && vs.model !== v.whisperModel;
   return (
     <>
-      <div className="field-label">Speech to text</div>
-      <p className="muted small">The microphone button in the message box turns your voice into text with whisper.cpp, running on this Mac. Nothing is sent anywhere.</p>
+      <div className="field-label">{tx("Speech to text")}</div>
+      <p className="muted small">{tx("The microphone button in the message box turns your voice into text with whisper.cpp, running on this Mac. Nothing is sent anywhere.")}</p>
       {vs && (
         <div className="ep-card">
           <div className="row">
@@ -31,11 +32,11 @@ export function VoiceSettings({ s, setS }: SP) {
               {vs.busy ? (
                 <span className="pulse">{vs.busy}</span>
               ) : vs.ready && !modelChanged ? (
-                <span className="ok-text">Ready ({vs.model} model)</span>
+                <span className="ok-text">{tx("Ready ({model} model)", { model: vs.model })}</span>
               ) : (
                 <span>
-                  {!vs.whisperPath ? "whisper.cpp isn't installed. " : ""}
-                  {!vs.modelReady || modelChanged ? `The ${v.whisperModel} speech model isn't downloaded.` : ""}
+                  {!vs.whisperPath ? tx("whisper.cpp isn't installed. ") : ""}
+                  {!vs.modelReady || modelChanged ? tx("The {whisperModel} speech model isn't downloaded.", { whisperModel: v.whisperModel }) : ""}
                 </span>
               )}
             </span>
@@ -51,9 +52,7 @@ export function VoiceSettings({ s, setS }: SP) {
                     setErr(errText(e));
                   }
                 }}
-              >
-                Set up
-              </button>
+              >{tx("Set up")}</button>
             )}
           </div>
           {vs.busy && vs.total > 0 && (
@@ -61,57 +60,48 @@ export function VoiceSettings({ s, setS }: SP) {
               <i style={{ width: `${Math.round((vs.done / vs.total) * 100)}%` }} />
             </span>
           )}
-          {vs.busy && vs.total > 100 && <span className="muted small">{fmtBytes(vs.done)} of {fmtBytes(vs.total)}</span>}
+          {vs.busy && vs.total > 100 && <span className="muted small">{tx("{done} of {total}", { done: fmtBytes(vs.done), total: fmtBytes(vs.total) })}</span>}
           {(vs.error || err) && <div className="error small">{vs.error || err}</div>}
-          {!vs.whisperPath && !vs.brewPath && <div className="muted small">Set up uses Homebrew (brew.sh) to install whisper.cpp. Install Homebrew first.</div>}
+          {!vs.whisperPath && !vs.brewPath && <div className="muted small">{tx("Set up uses Homebrew (brew.sh) to install whisper.cpp. Install Homebrew first.")}</div>}
         </div>
       )}
       <div className="row">
-        <label className="grow">
-          Speech model
-          <select value={v.whisperModel} onChange={(e) => setV({ whisperModel: e.target.value })}>
-            <option value="tiny">tiny: fastest, rough (75 MB)</option>
-            <option value="base">base: good balance, many languages (142 MB)</option>
-            <option value="base.en">base.en: English only (142 MB)</option>
-            <option value="small">small: more accurate (466 MB)</option>
-            <option value="small.en">small.en: English only (466 MB)</option>
-            <option value="large-v3-turbo-q5_0">large-v3-turbo: best (547 MB)</option>
+        <label className="grow">{tx("Speech model")}<select value={v.whisperModel} onChange={(e) => setV({ whisperModel: e.target.value })}>
+            <option value="tiny">{tx("tiny: fastest, rough (75 MB)")}</option>
+            <option value="base">{tx("base: good balance, many languages (142 MB)")}</option>
+            <option value="base.en">{tx("base.en: English only (142 MB)")}</option>
+            <option value="small">{tx("small: more accurate (466 MB)")}</option>
+            <option value="small.en">{tx("small.en: English only (466 MB)")}</option>
+            <option value="large-v3-turbo-q5_0">{tx("large-v3-turbo: best (547 MB)")}</option>
           </select>
         </label>
-        <label style={{ width: 180 }}>
-          Language
-          <select value={v.language} onChange={(e) => setV({ language: e.target.value })}>
-            <option value="auto">Detect</option>
-            <option value="en">English</option>
-            <option value="fr">French</option>
-            <option value="ar">Arabic</option>
-            <option value="es">Spanish</option>
+        <label style={{ width: 180 }}>{tx("Language")}<select value={v.language} onChange={(e) => setV({ language: e.target.value })}>
+            <option value="auto">{tx("Detect")}</option>
+            <option value="en">{tx("English")}</option>
+            <option value="fr">{tx("French")}</option>
+            <option value="ar">{tx("Arabic")}</option>
+            <option value="es">{tx("Spanish")}</option>
           </select>
         </label>
       </div>
       {vs?.recommended && (
-        <p className="muted small">
-          Recommended for this Mac: {vs.recommended === "large-v3-turbo-q5_0" ? "large-v3-turbo" : vs.recommended}
+        <p className="muted small">{tx("Recommended for this Mac:")}{" "}{vs.recommended === "large-v3-turbo-q5_0" ? tx("large-v3-turbo") : vs.recommended}
           {vs.recommended !== v.whisperModel && (
             <>
               {" "}
-              <button className="link" onClick={() => setV({ whisperModel: vs.recommended! })}>
-                Use it
-              </button>
+              <button className="link" onClick={() => setV({ whisperModel: vs.recommended! })}>{tx("Use it")}</button>
             </>
           )}
         </p>
       )}
-      <p className="muted small">The microphone also needs permission: macOS asks the first time. If it was refused, allow Owlbright in System Settings → Privacy &amp; Security → Microphone. macOS Dictation (press Fn twice) works in the message box too.</p>
+      <p className="muted small">{tx("The microphone also needs permission: macOS asks the first time. If it was refused, allow Owlbright in System Settings → Privacy & Security → Microphone. macOS Dictation (press Fn twice) works in the message box too.")}</p>
 
-      <div className="field-label">Read aloud</div>
+      <div className="field-label">{tx("Read aloud")}</div>
       <div className="row">
-        <label className="grow">
-          Voice
-          <select value={v.sayVoice} onChange={(e) => setV({ sayVoice: e.target.value })}>
-            <option value="">System voice</option>
+        <label className="grow">{tx("Voice")}<select value={v.sayVoice} onChange={(e) => setV({ sayVoice: e.target.value })}>
+            <option value="">{tx("System voice")}</option>
             {voices.some((x) => x.startsWith("Kokoro ")) && (
-              <optgroup label="Natural voices (Kokoro, on this Mac)">
+              <optgroup label={tx("Natural voices (Kokoro, on this Mac)")}>
                 {voices
                   .filter((x) => x.startsWith("Kokoro "))
                   .map((x) => (
@@ -121,7 +111,7 @@ export function VoiceSettings({ s, setS }: SP) {
                   ))}
               </optgroup>
             )}
-            <optgroup label="macOS voices">
+            <optgroup label={tx("macOS voices")}>
               {voices
                 .filter((x) => !x.startsWith("Kokoro "))
                 .map((x) => (
@@ -132,9 +122,7 @@ export function VoiceSettings({ s, setS }: SP) {
             </optgroup>
           </select>
         </label>
-        <label style={{ width: 180 }}>
-          Speed (words/min)
-          <input type="number" min={0} max={500} step={10} placeholder="Default" value={v.sayRate || ""} onChange={(e) => setV({ sayRate: Number(e.target.value) || 0 })} />
+        <label style={{ width: 180 }}>{tx("Speed (words/min)")}<input type="number" min={0} max={500} step={10} placeholder={tx("Default")} value={v.sayRate || ""} onChange={(e) => setV({ sayRate: Number(e.target.value) || 0 })} />
         </label>
         <button
           className="secondary"
@@ -143,9 +131,7 @@ export function VoiceSettings({ s, setS }: SP) {
             await api.saveSettings(s);
             await api.speak("This is how answers will sound when read aloud.");
           }}
-        >
-          Try it
-        </button>
+        >{tx("Try it")}</button>
       </div>
     </>
   );
@@ -174,54 +160,44 @@ export function PhoneSettings({ s, setS, onApply }: SP & { onApply: () => Promis
   const secs = ps?.pairEnds ? Math.max(0, Math.round((ps.pairEnds - now) / 1000)) : 0;
   return (
     <>
-      <p className="muted small">
-        Use the models on this Mac from your iPhone, at home or away, through Tailscale. The app only listens on your private Tailscale address; nothing is opened to the internet. Install Tailscale on the Mac and the phone and sign in to the same account.
-      </p>
+      <p className="muted small">{tx("Use the models on this Mac from your iPhone, at home or away, through Tailscale. The app only listens on your private Tailscale address; nothing is opened to the internet. Install Tailscale on the Mac and the phone and sign in to the same account.")}</p>
       <label className="check">
-        <input type="checkbox" checked={s.phone.enabled} onChange={(e) => setS({ ...s, phone: { ...s.phone, enabled: e.target.checked } })} /> Allow phone access
-      </label>
+        <input type="checkbox" checked={s.phone.enabled} onChange={(e) => setS({ ...s, phone: { ...s.phone, enabled: e.target.checked } })} />{" "}{tx("Allow phone access")}</label>
       <label className="check">
-        <input type="checkbox" checked={!!s.phone.allowPilot} onChange={(e) => setS({ ...s, phone: { ...s.phone, allowPilot: e.target.checked } })} /> Let paired phones give Pilot tasks and answer its questions
-      </label>
-      <label style={{ width: 160 }}>
-        Port
-        <input type="number" value={s.phone.port} onChange={(e) => setS({ ...s, phone: { ...s.phone, port: Number(e.target.value) } })} />
+        <input type="checkbox" checked={!!s.phone.allowPilot} onChange={(e) => setS({ ...s, phone: { ...s.phone, allowPilot: e.target.checked } })} />{" "}{tx("Let paired phones give Pilot tasks and answer its questions")}</label>
+      <label style={{ width: 160 }}>{tx("Port")}<input type="number" value={s.phone.port} onChange={(e) => setS({ ...s, phone: { ...s.phone, port: Number(e.target.value) } })} />
       </label>
       {(s.phone.enabled !== !!ps?.running || (ps?.running && ps.url && !ps.url.endsWith(":" + s.phone.port))) && (
-        <button className="primary small-btn" onClick={() => void onApply().then(load)}>
-          Apply
-        </button>
+        <button className="primary small-btn" onClick={() => void onApply().then(load)}>{tx("Apply")}</button>
       )}
       {ps?.error && <div className="error small">{ps.error}</div>}
       {ps?.running && (
         <div className="ep-card phone-card">
           <div className="row">
-            {qr && <img src={qr} alt="QR code for the phone address" width={140} height={140} />}
+            {qr && <img src={qr} alt={tx("QR code for the phone address")} width={140} height={140} />}
             <div className="grow">
-              <div className="field-label">On your phone, open</div>
+              <div className="field-label">{tx("On your phone, open")}</div>
               <div className="mono">{url}</div>
-              {ps.nameUrl && <div className="muted small mono">or {ps.url}</div>}
-              <p className="muted small">Scan the code with the iPhone camera. Then use Share → Add to Home Screen to get an app icon.</p>
+              {ps.nameUrl && <div className="muted small mono">{tx("or {url}", { url: ps.url })}</div>}
+              <p className="muted small">{tx("Scan the code with the iPhone camera. Then use Share → Add to Home Screen to get an app icon.")}</p>
               {ps.pairCode && secs > 0 ? (
                 <div className="pair-code">
                   <span className="mono">{ps.pairCode}</span>
-                  <span className="muted small">Type this code on the phone. Valid for {Math.floor(secs / 60)}:{String(secs % 60).padStart(2, "0")}.</span>
+                  <span className="muted small">{tx("Type this code on the phone. Valid for {v1}:{v3}.", { v1: Math.floor(secs / 60), v3: String(secs % 60).padStart(2, "0") })}</span>
                 </div>
               ) : (
-                <button className="primary small-btn" onClick={() => api.startPairing().then(setPs)}>
-                  Pair a phone
-                </button>
+                <button className="primary small-btn" onClick={() => api.startPairing().then(setPs)}>{tx("Pair a phone")}</button>
               )}
             </div>
           </div>
         </div>
       )}
-      <div className="field-label">Paired phones</div>
-      {paired.length === 0 && <div className="muted small">None yet.</div>}
+      <div className="field-label">{tx("Paired phones")}</div>
+      {paired.length === 0 && <div className="muted small">{tx("None yet.")}</div>}
       {paired.map((d) => (
         <div className="row hist-row" key={d.id}>
           <span className="grow">{d.name}</span>
-          <span className="muted small">last used {timeAgo(d.lastSeen)}</span>
+          <span className="muted small">{tx("last used {lastSeen}", { lastSeen: timeAgo(d.lastSeen) })}</span>
           <button
             className="small-btn"
             onClick={async () => {
@@ -229,9 +205,7 @@ export function PhoneSettings({ s, setS, onApply }: SP & { onApply: () => Promis
               setS({ ...s, phone: { ...s.phone, devices: saved.phone.devices } });
               void load();
             }}
-          >
-            Sign out
-          </button>
+          >{tx("Sign out")}</button>
         </div>
       ))}
     </>
@@ -255,7 +229,7 @@ export function ScheduleSettings({ s, setS }: SP) {
   const setSc = (id: string, patch: Partial<Schedule>) => setS({ ...s, schedules: s.schedules.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
   return (
     <>
-      <p className="muted small">Run a prompt every day, every few hours, or for each new file in a folder. Each run is saved as a chat. Schedules only run while Owlbright is open.</p>
+      <p className="muted small">{tx("Run a prompt every day, every few hours, or for each new file in a folder. Each run is saved as a chat. Schedules only run while Owlbright is open.")}</p>
       {s.schedules.map((sc) => {
         const i = info.find((x) => x.id === sc.id);
         return (
@@ -263,7 +237,7 @@ export function ScheduleSettings({ s, setS }: SP) {
             <div className="row">
               <label className="check grow">
                 <input type="checkbox" checked={sc.enabled} onChange={(e) => setSc(sc.id, { enabled: e.target.checked })} />
-                <input className="grow" value={sc.name} onChange={(e) => setSc(sc.id, { name: e.target.value })} placeholder="Name" />
+                <input className="grow" value={sc.name} onChange={(e) => setSc(sc.id, { name: e.target.value })} placeholder={tx("Name")} />
               </label>
               <button
                 className="small-btn"
@@ -279,47 +253,35 @@ export function ScheduleSettings({ s, setS }: SP) {
                   }
                 }}
               >
-                {i?.running ? "Running…" : "Run now"}
+                {i?.running ? tx("Running…") : tx("Run now")}
               </button>
-              <button className="link danger" onClick={() => setS({ ...s, schedules: s.schedules.filter((x) => x.id !== sc.id) })}>
-                Remove
-              </button>
+              <button className="link danger" onClick={() => setS({ ...s, schedules: s.schedules.filter((x) => x.id !== sc.id) })}>{tx("Remove")}</button>
             </div>
-            <div className="segmented" role="radiogroup" aria-label="What runs">
-              <button role="radio" aria-checked={sc.action !== "pilot"} className={sc.action !== "pilot" ? "on" : ""} onClick={() => setSc(sc.id, { action: "" })}>Ask the model</button>
-              <button role="radio" aria-checked={sc.action === "pilot"} className={sc.action === "pilot" ? "on" : ""} onClick={() => setSc(sc.id, { action: "pilot" })}>Pilot task</button>
+            <div className="segmented" role="radiogroup" aria-label={tx("What runs")}>
+              <button role="radio" aria-checked={sc.action !== "pilot"} className={sc.action !== "pilot" ? "on" : ""} onClick={() => setSc(sc.id, { action: "" })}>{tx("Ask the model")}</button>
+              <button role="radio" aria-checked={sc.action === "pilot"} className={sc.action === "pilot" ? "on" : ""} onClick={() => setSc(sc.id, { action: "pilot" })}>{tx("Pilot task")}</button>
             </div>
-            <textarea rows={3} value={sc.prompt} placeholder={sc.action === "pilot" ? "What should Pilot do on this Mac? e.g. Export today's notes as PDF to the Desktop" : "What should the model do?"} onChange={(e) => setSc(sc.id, { prompt: e.target.value })} />
-            {sc.action === "pilot" && <p className="muted small">Pilot uses the screen, so it still asks before risky steps. If you're away, the task waits for you at the first question. Results go to Pilot's history.</p>}
+            <textarea rows={3} value={sc.prompt} placeholder={sc.action === "pilot" ? tx("What should Pilot do on this Mac? e.g. Export today's notes as PDF to the Desktop") : tx("What should the model do?")} onChange={(e) => setSc(sc.id, { prompt: e.target.value })} />
+            {sc.action === "pilot" && <p className="muted small">{tx("Pilot uses the screen, so it still asks before risky steps. If you're away, the task waits for you at the first question. Results go to Pilot's history.")}</p>}
             <div className="row">
-              <label>
-                When
-                <select value={sc.kind} onChange={(e) => setSc(sc.id, { kind: e.target.value as Schedule["kind"] })}>
-                  <option value="daily">Every day at</option>
-                  <option value="interval">Every few minutes or hours</option>
-                  <option value="folder">When a file appears in a folder</option>
+              <label>{tx("When")}<select value={sc.kind} onChange={(e) => setSc(sc.id, { kind: e.target.value as Schedule["kind"] })}>
+                  <option value="daily">{tx("Every day at")}</option>
+                  <option value="interval">{tx("Every few minutes or hours")}</option>
+                  <option value="folder">{tx("When a file appears in a folder")}</option>
                 </select>
               </label>
               {sc.kind === "daily" && (
-                <label style={{ width: 120 }}>
-                  Time
-                  <input type="time" value={sc.time} onChange={(e) => setSc(sc.id, { time: e.target.value })} />
+                <label style={{ width: 120 }}>{tx("Time")}<input type="time" value={sc.time} onChange={(e) => setSc(sc.id, { time: e.target.value })} />
                 </label>
               )}
               {sc.kind === "interval" && (
-                <label style={{ width: 160 }}>
-                  Every (minutes)
-                  <input type="number" min={5} step={5} value={sc.intervalMinutes} onChange={(e) => setSc(sc.id, { intervalMinutes: Number(e.target.value) })} />
+                <label style={{ width: 160 }}>{tx("Every (minutes)")}<input type="number" min={5} step={5} value={sc.intervalMinutes} onChange={(e) => setSc(sc.id, { intervalMinutes: Number(e.target.value) })} />
                 </label>
               )}
               {sc.kind === "folder" && (
-                <label className="grow">
-                  Folder
-                  <div className="row">
-                    <input className="grow mono" value={sc.folder} placeholder="~/Downloads/inbox" onChange={(e) => setSc(sc.id, { folder: e.target.value })} />
-                    <button className="small-btn" onClick={async () => { const f = await api.chooseFolder(); if (f) setSc(sc.id, { folder: f }); }}>
-                      Choose…
-                    </button>
+                <label className="grow">{tx("Folder")}<div className="row">
+                    <input className="grow mono" value={sc.folder} placeholder={tx("~/Downloads/inbox")} onChange={(e) => setSc(sc.id, { folder: e.target.value })} />
+                    <button className="small-btn" onClick={async () => { const f = await api.chooseFolder(); if (f) setSc(sc.id, { folder: f }); }}>{tx("Choose…")}</button>
                   </div>
                 </label>
               )}
@@ -338,9 +300,7 @@ export function ScheduleSettings({ s, setS }: SP) {
               </div>
             )}
             <div className="row">
-              <label className="grow">
-                Model
-                <select value={sc.endpointId} onChange={(e) => setSc(sc.id, { endpointId: e.target.value })}>
+              <label className="grow">{tx("Model")}<select value={sc.endpointId} onChange={(e) => setSc(sc.id, { endpointId: e.target.value })}>
                   {s.endpoints.map((e) => (
                     <option key={e.id} value={e.id}>
                       {e.name}
@@ -348,14 +308,10 @@ export function ScheduleSettings({ s, setS }: SP) {
                   ))}
                 </select>
               </label>
-              <label className="grow">
-                Model name
-                <input className="mono" value={sc.model} placeholder="Endpoint default" onChange={(e) => setSc(sc.id, { model: e.target.value })} />
+              <label className="grow">{tx("Model name")}<input className="mono" value={sc.model} placeholder={tx("Endpoint default")} onChange={(e) => setSc(sc.id, { model: e.target.value })} />
               </label>
-              <label className="grow">
-                Project
-                <select value={sc.projectId ?? ""} onChange={(e) => setSc(sc.id, { projectId: e.target.value || undefined })}>
-                  <option value="">None</option>
+              <label className="grow">{tx("Project")}<select value={sc.projectId ?? ""} onChange={(e) => setSc(sc.id, { projectId: e.target.value || undefined })}>
+                  <option value="">{tx("None")}</option>
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -366,12 +322,11 @@ export function ScheduleSettings({ s, setS }: SP) {
             </div>
             <div className="row">
               <label className="check grow">
-                <input type="checkbox" checked={sc.notify} onChange={(e) => setSc(sc.id, { notify: e.target.checked })} /> Show a notification when it's done
-              </label>
+                <input type="checkbox" checked={sc.notify} onChange={(e) => setSc(sc.id, { notify: e.target.checked })} />{" "}{tx("Show a notification when it's done")}</label>
               {i && (
                 <span className="muted small">
-                  {i.lastRun ? `Last run ${timeAgo(i.lastRun)}${i.lastStatus && i.lastStatus !== "ok" ? `: ${i.lastStatus}` : ""}` : "Not run yet"}
-                  {i.nextRun && sc.enabled ? ` · next ${timeUntil(i.nextRun)}` : ""}
+                  {i.lastRun ? tx("Last run {lastRun}{v1}", { lastRun: timeAgo(i.lastRun), v1: i.lastStatus && i.lastStatus !== "ok" ? `: ${i.lastStatus}` : "" }) : tx("Not run yet")}
+                  {i.nextRun && sc.enabled ? tx(" · next {nextRun}", { nextRun: timeUntil(i.nextRun) }) : ""}
                 </span>
               )}
             </div>
@@ -386,13 +341,11 @@ export function ScheduleSettings({ s, setS }: SP) {
             ...s,
             schedules: [
               ...s.schedules,
-              { id: "sch-" + newId(), name: "Morning brief", enabled: true, prompt: "", endpointId: s.activeEndpoint, model: "", kind: "daily", time: "08:00", days: [], intervalMinutes: 60, folder: "", notify: true },
+              { id: "sch-" + newId(), name: tx("Morning brief"), enabled: true, prompt: "", endpointId: s.activeEndpoint, model: "", kind: "daily", time: "08:00", days: [], intervalMinutes: 60, folder: "", notify: true },
             ],
           })
         }
-      >
-        Add schedule
-      </button>
+      >{tx("Add schedule")}</button>
     </>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { MCPServer, MCPServerStatus } from "../types";
 import { WrenchIcon } from "./ToolCard";
 
+import { tx } from "../i18n";
 interface Props {
   enabled: boolean;
   servers: MCPServer[];
@@ -29,7 +30,7 @@ export default function ToolsMenu({ enabled, servers, statuses, onToggle, onMana
     <div className="tools-menu" ref={box}>
       <button
         className={"tools-btn" + (enabled && count > 0 ? " on" : "")}
-        title={enabled ? `${count} tools available` : "Tools are off"}
+        title={enabled ? tx("{count} tools available", { count }) : tx("Tools are off")}
         onClick={() => setOpen(!open)}
       >
         <WrenchIcon size={15} />
@@ -39,10 +40,10 @@ export default function ToolsMenu({ enabled, servers, statuses, onToggle, onMana
       {open && (
         <div className="popover up">
           <label className="switch-row">
-            <span>Use tools</span>
+            <span>{tx("Use tools")}</span>
             <input type="checkbox" checked={enabled} onChange={(e) => onToggle(e.target.checked)} />
           </label>
-          {servers.length === 0 && <p className="muted small">No MCP servers yet. Add one to let the model use other apps and tools.</p>}
+          {servers.length === 0 && <p className="muted small">{tx("No MCP servers yet. Add one to let the model use other apps and tools.")}</p>}
           {servers.map((s) => {
             const st = byId.get(s.id);
             const state = s.enabled ? st?.state ?? "connecting" : "off";
@@ -52,14 +53,12 @@ export default function ToolsMenu({ enabled, servers, statuses, onToggle, onMana
                 <span className={`dot ${state}`} />
                 <span className="grow">{s.name}</span>
                 <span className="muted small">
-                  {state === "connected" ? `${n} tools` : state === "error" ? "Error" : state === "off" ? "Off" : "Connecting…"}
+                  {state === "connected" ? tx("{n} tools", { n }) : state === "error" ? tx("Error") : state === "off" ? tx("Off") : tx("Connecting…")}
                 </span>
               </div>
             );
           })}
-          <button className="secondary full" onClick={() => { setOpen(false); onManage(); }}>
-            Manage tools…
-          </button>
+          <button className="secondary full" onClick={() => { setOpen(false); onManage(); }}>{tx("Manage tools…")}</button>
         </div>
       )}
     </div>

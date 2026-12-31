@@ -6,6 +6,7 @@ import { splitThink } from "../lib/think";
 import { formatBytes } from "../lib/files";
 import { fmtTokens } from "../lib/tokens";
 
+import { tx } from "../i18n";
 export interface BranchNav {
   index: number;
   total: number;
@@ -34,7 +35,7 @@ function SegmentView({ seg, live, onToolDecision }: { seg: Segment; live: boolea
     <>
       {thinking && (
         <details className="thinking" open={thinkingNow || undefined}>
-          <summary>{thinkingNow ? <span className="pulse">Thinking…</span> : "Thought process"}</summary>
+          <summary>{thinkingNow ? <span className="pulse">{tx("Thinking…")}</span> : tx("Thought process")}</summary>
           <div className="thinking-body">{thinking}</div>
         </details>
       )}
@@ -55,9 +56,9 @@ export function answerOf(msg: Message): string {
 export function BranchSwitch({ b }: { b: BranchNav }) {
   return (
     <span className="branch">
-      <button disabled={b.index === 0} onClick={() => b.go(-1)} title="Previous version">‹</button>
+      <button disabled={b.index === 0} onClick={() => b.go(-1)} title={tx("Previous version")}>‹</button>
       {b.index + 1}/{b.total}
-      <button disabled={b.index === b.total - 1} onClick={() => b.go(1)} title="Next version">›</button>
+      <button disabled={b.index === b.total - 1} onClick={() => b.go(1)} title={tx("Next version")}>›</button>
     </span>
   );
 }
@@ -120,10 +121,8 @@ export default function MessageView({ msg, streaming, isLast, statusLine, branch
               }}
             />
             <div className="row gap0 end">
-              <button className="secondary" onClick={() => setEditing(false)}>Cancel</button>
-              <button className="primary" disabled={!draft.trim()} onClick={() => { setEditing(false); onEdit?.(draft.trim()); }}>
-                Send
-              </button>
+              <button className="secondary" onClick={() => setEditing(false)}>{tx("Cancel")}</button>
+              <button className="primary" disabled={!draft.trim()} onClick={() => { setEditing(false); onEdit?.(draft.trim()); }}>{tx("Send")}</button>
             </div>
           </div>
         ) : (
@@ -132,8 +131,8 @@ export default function MessageView({ msg, streaming, isLast, statusLine, branch
         {!editing && (
           <div className="msg-actions user-actions">
             {branch && branch.total > 1 && <BranchSwitch b={branch} />}
-            {onEdit && <button onClick={() => { setDraft(msg.content); setEditing(true); }}>Edit</button>}
-            <button onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+            {onEdit && <button onClick={() => { setDraft(msg.content); setEditing(true); }}>{tx("Edit")}</button>}
+            <button onClick={copy}>{copied ? tx("Copied") : tx("Copy")}</button>
           </div>
         )}
       </div>
@@ -154,9 +153,9 @@ export default function MessageView({ msg, streaming, isLast, statusLine, branch
       {msg.error && <div className="msg-error">{msg.error}</div>}
       {msg.sources && msg.sources.length > 0 && (
         <div className="sources">
-          <span className="sources-label">From your folders:</span>
+          <span className="sources-label">{tx("From your folders:")}</span>
           {msg.sources.map((src, i) => (
-            <button key={i} className="chip source" title={`${src.path}, lines ${src.startLine}-${src.endLine}`} onClick={() => onOpenSource?.(src.path)}>
+            <button key={i} className="chip source" title={tx("{path}, lines {startLine}-{endLine}", { path: src.path, startLine: src.startLine, endLine: src.endLine })} onClick={() => onOpenSource?.(src.path)}>
               <FileIcon /> {src.name}
               <em>
                 {src.startLine}-{src.endLine}
@@ -165,20 +164,17 @@ export default function MessageView({ msg, streaming, isLast, statusLine, branch
           ))}
         </div>
       )}
-      {!streaming && st?.trimmed ? <div className="trim-note">Earlier messages were left out of this reply to fit the context window.</div> : null}
+      {!streaming && st?.trimmed ? <div className="trim-note">{tx("Earlier messages were left out of this reply to fit the context window.")}</div> : null}
       {!streaming && (hasText || msg.error) && (
         <div className="msg-actions">
           {branch && branch.total > 1 && <BranchSwitch b={branch} />}
-          {hasText && <button onClick={copy}>{copied ? "Copied" : "Copy"}</button>}
-          {onRegenerate && (isLast || compact) && <button onClick={onRegenerate}>Retry</button>}
-          {hasText && onSpeak && <button onClick={onSpeak}>{speaking ? "Stop reading" : "Read aloud"}</button>}
+          {hasText && <button onClick={copy}>{copied ? tx("Copied") : tx("Copy")}</button>}
+          {onRegenerate && (isLast || compact) && <button onClick={onRegenerate}>{tx("Retry")}</button>}
+          {hasText && onSpeak && <button onClick={onSpeak}>{speaking ? tx("Stop reading") : tx("Read aloud")}</button>}
           {msg.model && <span className="msg-model">{msg.model}</span>}
           {st && st.completionTokens > 0 && (
-            <span className="msg-stats" title={`${st.completionTokens} tokens generated${st.promptTokens ? `, ${st.promptTokens} in the prompt` : ""}${st.estimated ? " (estimated)" : ""}`}>
-              {st.tokensPerSec > 0 && `${st.tokensPerSec.toFixed(1)} tok/s · `}
-              {(st.ttftMs / 1000).toFixed(1)}s to first token · {st.estimated ? "≈" : ""}
-              {fmtTokens(st.completionTokens)} tokens
-            </span>
+            <span className="msg-stats" title={tx("{completionTokens} tokens generated{v1}{v2}", { completionTokens: st.completionTokens, v1: st.promptTokens ? tx(", {n} in the prompt", { n: st.promptTokens }) : "", v2: st.estimated ? tx(" (estimated)") : "" })}>
+              {st.tokensPerSec > 0 && tx("{v0} tok/s · ", { v0: st.tokensPerSec.toFixed(1) })}{tx("{v1}s to first token ·", { v1: (st.ttftMs / 1000).toFixed(1) })}{" "}{st.estimated ? "≈" : ""}{tx("{completionTokens} tokens", { completionTokens: fmtTokens(st.completionTokens) })}</span>
           )}
         </div>
       )}

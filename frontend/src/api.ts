@@ -65,6 +65,7 @@ function call<T>(method: string, ...args: unknown[]): Promise<T> {
 
 export const api = {
   getSettings: () => call<Settings>("GetSettings"),
+  systemLanguage: () => call<string>("SystemLanguage"),
   saveSettings: (s: Settings) => call<Settings>("SaveSettings", s),
   listConversations: (q: string, projectId = "") => call<ConversationSummary[]>("ListConversations", q, projectId),
   getConversation: (id: string) => call<Conversation>("GetConversation", id),

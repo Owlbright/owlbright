@@ -17,12 +17,14 @@ import (
 
 // App is the object the frontend calls (window.go.main.App.*).
 type App struct {
-	ctx    context.Context
-	store  *Store
-	chat   *ChatService
-	server *ServerManager
-	mcp    *MCPManager
-	api    *APIServer
+	ctx   context.Context
+	store *Store
+	// sysLang caches the macOS language (language.go).
+	sysLang string
+	chat    *ChatService
+	server  *ServerManager
+	mcp     *MCPManager
+	api     *APIServer
 
 	runtimes *RuntimeStarter
 	index    *IndexManager
@@ -144,6 +146,7 @@ func (a *App) SaveSettings(st Settings) (Settings, error) {
 	// Paired phones are only added by pairing and removed with RemoveDevice,
 	// so a settings window opened before pairing can't drop them.
 	st.Phone.Devices = a.GetSettings().Phone.Devices
+	oldLang := a.GetSettings().Language
 	saved, err := a.store.SaveSettings(st)
 	if err != nil {
 		a.settingsMu.Unlock()
@@ -156,6 +159,9 @@ func (a *App) SaveSettings(st Settings) (Settings, error) {
 	a.server.SetConfig(saved.Server)
 	go a.applyPhone(saved.Phone)
 	go a.mcp.Sync(saved.MCPServers)
+	if saved.Language != oldLang {
+		a.pilotRelaunch()
+	}
 	go a.applyPilot(saved.Pilot)
 	go a.applyLogin(saved.OpenAtLogin)
 	go func() {
@@ -337,7 +343,7 @@ func (a *App) StartChat(req ChatRequest) error {
 	if len(req.Sources) > 0 {
 		system = strings.TrimSpace(system + "\n\n" + sourcesContext(req.Sources))
 	}
-	opt.System = withToday(system, time.Now())
+	opt.System = withLanguage(withToday(system, time.Now()), a.replyLanguage())
 	var release func()
 	opt.Before = func(ctx context.Context, status func(string)) error {
 		r, err := a.prepareEndpoint(ctx, ep, status)

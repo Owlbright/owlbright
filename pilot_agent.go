@@ -89,6 +89,8 @@ type pilotShot struct {
 type pilotAgent struct {
 	io  pilotIO
 	cfg PilotConfig
+	// lang is the language Pilot talks to the user in ("" for no note).
+	lang string
 	// budget is how many prompt tokens the history may reach before old
 	// element lists are dropped. History only grows until then, so the
 	// server's prompt cache stays valid. 0 drops them every step.
@@ -275,7 +277,9 @@ func (g *pilotAgent) emit(kind, text string, step int, action string) {
 	}
 }
 
-var quickOpenRe = regexp.MustCompile(`(?i)^\s*(?:please\s+)?(?:open|launch|start|go to|switch to|bring up)\s+(?:the\s+)?(.+?)(?:\s*(?:,\s*(?:and|then)?|\band\b|\bthen\b)\s*(.+?))?\s*[.!]?\s*$`)
+// quickOpenRe also takes the same request in French, Spanish, Portuguese,
+// Italian and German ("ouvre Chrome et ...", "öffne Safari und ...").
+var quickOpenRe = regexp.MustCompile(`(?i)^\s*(?:please\s+)?(?:open|launch|start|go to|switch to|bring up|ouvre|ouvrir|lance|lancer|va sur|abre|abrir|abra|ve a|vá para|apri|aprire|avvia|vai su|öffne|öffnen|starte|geh zu|gehe zu)\s+(?:(?:the|le|la|les|el|il|lo|den|die|das)\s+|l')?(.+?)(?:\s*(?:,\s*(?:and|then|et|puis|y|luego|e|depois|poi|und|dann)?|\b(?:and|then|et|puis|y|luego|e|depois|poi|und|dann)\b)\s*(.+?))?\s*[.!]?\s*$`)
 
 // urlInAppRe matches "example.com in Safari".
 var urlInAppRe = regexp.MustCompile(`(?i)^((?:https?://)?[^\s]+\.[^\s]+)\s+in\s+(?:a new tab in\s+)?(?:the\s+)?([\w .-]{2,30})$`)
@@ -417,6 +421,9 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 		tools, system = pilotShowToolDefs(), pilotShowSystem
 	} else {
 		system += modeNote(g.mode)
+	}
+	system += pilotLanguageNote(g.lang)
+	if !g.show {
 		if g.ground != nil {
 			tools = append(tools, clickDescribedDef())
 		}

@@ -3,6 +3,7 @@ import type { Settings, SetupStatus } from "../types";
 import SmallModelCard from "./SmallModelCard";
 import { api, errText } from "../api";
 
+import { tx } from "../i18n";
 interface Props {
   settings: Settings;
   onDone: (s: Settings, openPilot: boolean) => void;
@@ -63,18 +64,18 @@ export default function SetupScreen({ onDone, onLibrary }: Props) {
     <div className="setup">
       <div className="setup-card">
         <div className="setup-logo">O</div>
-        <h1>Welcome to Owlbright</h1>
-        <p className="muted">Chat with AI models and let them use your apps. Everything runs on this Mac, so what you type stays here.</p>
+        <h1>{tx("Welcome to Owlbright")}</h1>
+        <p className="muted">{tx("Chat with AI models and let them use your apps. Everything runs on this Mac, so what you type stays here.")}</p>
 
         <section>
           <div className="setup-step">
             <span className="num">1</span>
-            <strong className="grow">Choose a model</strong>
+            <strong className="grow">{tx("Choose a model")}</strong>
             <button className="link" disabled={busy} onClick={() => void check()}>
-              {busy && !st ? "Looking…" : "Check again"}
+              {busy && !st ? tx("Looking…") : tx("Check again")}
             </button>
           </div>
-          {!st && <p className="muted small">Looking for LM Studio, Ollama and ds4 on this Mac…</p>}
+          {!st && <p className="muted small">{tx("Looking for LM Studio, Ollama and ds4 on this Mac…")}</p>}
           {st && !anyVision && <SmallModelCard starter onDone={() => void check()} />}
           {st && (
             <>
@@ -83,26 +84,26 @@ export default function SetupScreen({ onDone, onLibrary }: Props) {
                   <span key={e.id} className={`engine ${e.running ? "on" : e.installed ? "idle" : "off"}`}>
                     <span className="dot" />
                     {e.name}
-                    <span className="muted small">{e.running ? "running" : e.installed ? "installed, not running" : "not installed"}</span>
+                    <span className="muted small">{e.running ? tx("running") : e.installed ? tx("installed, not running") : tx("not installed")}</span>
                   </span>
                 ))}
               </div>
               {st.models.length > 0 && (
-                <div className="setup-models" role="radiogroup" aria-label="Model">
+                <div className="setup-models" role="radiogroup" aria-label={tx("Model")}>
                   {st.models.map((m, i) => (
                     <button key={m.endpointId + m.model} role="radio" aria-checked={pick === i} className={`setup-model ${pick === i ? "on" : ""}`} onClick={() => setPick(i)}>
                       <span className="radio" />
                       <span className="grow">
                         <span className="name">
                           {m.name}
-                          {i === st.recommended && <span className="rec">Recommended</span>}
+                          {i === st.recommended && <span className="rec">{tx("Recommended")}</span>}
                         </span>
                         <span className="muted small">
                           {m.engine}
                           {m.sizeBytes ? ` · ${gb(m.sizeBytes)}` : ""}
-                          {m.vision ? " · sees images" : " · text only"}
+                          {m.vision ? tx(" · sees images") : tx(" · text only")}
                         </span>
-                        {m.note && <span className="muted small">{m.note}</span>}
+                        {m.note && <span className="muted small">{tx(m.note)}</span>}
                       </span>
                     </button>
                   ))}
@@ -110,10 +111,8 @@ export default function SetupScreen({ onDone, onLibrary }: Props) {
               )}
               {st.advice && anyVision && <p className="setup-advice">{st.advice}</p>}
               <div className="row">
-                <span className="muted small grow">This Mac has {gb(st.ramBytes)} of memory. Models up to about {gb(st.ramBytes * 0.6)} run comfortably.</span>
-                <button className="secondary" onClick={onLibrary}>
-                  Get models
-                </button>
+                <span className="muted small grow">{tx("This Mac has {ramBytes} of memory. Models up to about {v3} run comfortably.", { ramBytes: gb(st.ramBytes), v3: gb(st.ramBytes * 0.6) })}</span>
+                <button className="secondary" onClick={onLibrary}>{tx("Get models")}</button>
               </div>
             </>
           )}
@@ -122,26 +121,23 @@ export default function SetupScreen({ onDone, onLibrary }: Props) {
         <section>
           <div className="setup-step">
             <span className="num">2</span>
-            <strong className="grow">Pilot</strong>
+            <strong className="grow">{tx("Pilot")}</strong>
           </div>
           <label className={`check ${anyVision ? "" : "disabled"}`}>
-            <input type="checkbox" disabled={!anyVision} checked={pilot && anyVision} onChange={(e) => setPilot(e.target.checked)} /> Let the model use apps on this Mac
-          </label>
+            <input type="checkbox" disabled={!anyVision} checked={pilot && anyVision} onChange={(e) => setPilot(e.target.checked)} />{" "}{tx("Let the model use apps on this Mac")}</label>
           <p className="muted small">
             {anyVision
-              ? "Press ⌥Space anywhere and say what you want, like “make a note with a shopping list”. Pilot asks before anything risky and never types passwords. Next, macOS asks you to allow it to control the Mac and see the screen."
-              : "Pilot needs a model that can see images. Set up the recommended model above, or turn Pilot on later."}
+              ? tx("Press ⌥Space anywhere and say what you want, like “make a note with a shopping list”. Pilot asks before anything risky and never types passwords. Next, macOS asks you to allow it to control the Mac and see the screen.")
+              : tx("Pilot needs a model that can see images. Set up the recommended model above, or turn Pilot on later.")}
           </p>
         </section>
 
         {err && <div className="error small">{err}</div>}
         <div className="row setup-foot">
-          <button className="link" disabled={busy} onClick={() => void finish(true)}>
-            Skip for now
-          </button>
+          <button className="link" disabled={busy} onClick={() => void finish(true)}>{tx("Skip for now")}</button>
           <span className="grow" />
           <button className="primary big" disabled={busy || !st} onClick={() => void finish()}>
-            {chosen ? "Start using Owlbright" : "Continue without a model"}
+            {chosen ? tx("Start using Owlbright") : tx("Continue without a model")}
           </button>
         </div>
       </div>

@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 
+import { tx } from "../i18n";
 // Code blocks can be previewed (HTML, SVG, Mermaid) or run (Python, Go).
 export interface CodeActions {
   preview?: (lang: string, code: string) => void;
@@ -30,15 +31,15 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   return (
     <div className="codeblock">
       <div className="codeblock-bar">
-        <span>{lang || "code"}</span>
+        <span>{lang || tx("code")}</span>
         <span className="grow" />
         {actions.preview && PREVIEW_LANGS.includes(lang.toLowerCase()) && (
-          <button onClick={() => actions.preview!(lang.toLowerCase(), ref.current?.innerText ?? "")}>Preview</button>
+          <button onClick={() => actions.preview!(lang.toLowerCase(), ref.current?.innerText ?? "")}>{tx("Preview")}</button>
         )}
         {actions.run && RUN_LANGS.includes(lang.toLowerCase()) && (
-          <button onClick={() => actions.run!(lang.toLowerCase(), ref.current?.innerText ?? "")}>Run</button>
+          <button onClick={() => actions.run!(lang.toLowerCase(), ref.current?.innerText ?? "")}>{tx("Run")}</button>
         )}
-        <button onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+        <button onClick={copy}>{copied ? tx("Copied") : tx("Copy")}</button>
       </div>
       <pre ref={ref}>{children}</pre>
     </div>

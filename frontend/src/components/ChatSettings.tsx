@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Endpoint, Params, Settings } from "../types";
 
+import { tx } from "../i18n";
 interface Props {
   settings: Settings;
   endpoint: Endpoint | undefined;
@@ -55,7 +56,7 @@ export default function ChatSettings({ settings, endpoint, model, value, onChang
 
   return (
     <div className="chat-settings no-drag" ref={box}>
-      <button className={"icon-btn" + (custom ? " on" : "")} title="Settings for this chat" onClick={() => setOpen(!open)}>
+      <button className={"icon-btn" + (custom ? " on" : "")} title={tx("Settings for this chat")} onClick={() => setOpen(!open)}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
           <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" />
           <circle cx="16" cy="6" r="2" />
@@ -65,37 +66,31 @@ export default function ChatSettings({ settings, endpoint, model, value, onChang
       </button>
       {open && (
         <div className="popover cs-pop">
-          <div className="pop-title">This chat</div>
+          <div className="pop-title">{tx("This chat")}</div>
           <label className="field">
             <span className="row">
-              <span className="grow">Temperature</span>
-              <span className="mono">{eff.temperature ? eff.temperature.toFixed(2) : "default"}</span>
+              <span className="grow">{tx("Temperature")}</span>
+              <span className="mono">{eff.temperature ? eff.temperature.toFixed(2) : tx("default")}</span>
             </span>
             <input type="range" min={0} max={1.5} step={0.05} value={eff.temperature ?? 0} onChange={(e) => set({ temperature: Number(e.target.value) || undefined })} />
-            <span className="muted small">Lower is steadier, higher is more varied. 0 uses the model's default.</span>
+            <span className="muted small">{tx("Lower is steadier, higher is more varied. 0 uses the model's default.")}</span>
           </label>
-          <label className="field">
-            Longest answer (tokens)
-            <input type="number" min={0} step={256} placeholder="No limit" value={eff.maxTokens ?? ""} onChange={(e) => set({ maxTokens: Number(e.target.value) || undefined })} />
+          <label className="field">{tx("Longest answer (tokens)")}<input type="number" min={0} step={256} placeholder={tx("No limit")} value={eff.maxTokens ?? ""} onChange={(e) => set({ maxTokens: Number(e.target.value) || undefined })} />
           </label>
           {thinkingSupported && (
-            <div className="field">
-              Thinking
-              <div className="seg">
+            <div className="field">{tx("Thinking")}<div className="seg">
                 {(["", "on", "off"] as const).map((t) => (
                   <button key={t || "auto"} className={(eff.thinking ?? "") === t ? "on" : ""} onClick={() => set({ thinking: t })}>
-                    {t === "" ? "Model default" : t === "on" ? "On" : "Off"}
+                    {t === "" ? tx("Model default") : t === "on" ? tx("On") : tx("Off")}
                   </button>
                 ))}
               </div>
-              <span className="muted small">Off answers faster; good for simple questions.</span>
+              <span className="muted small">{tx("Off answers faster; good for simple questions.")}</span>
             </div>
           )}
           <div className="row gap0">
             {custom && (
-              <button className="link small" onClick={() => onChange(undefined)}>
-                Reset
-              </button>
+              <button className="link small" onClick={() => onChange(undefined)}>{tx("Reset")}</button>
             )}
             <span className="grow" />
             {key && (
@@ -105,9 +100,9 @@ export default function ChatSettings({ settings, endpoint, model, value, onChang
                   onSaveDefault(key, eff);
                   setSaved(true);
                 }}
-                title={`Use these settings for every new chat with ${model || endpoint?.name}`}
+                title={tx("Use these settings for every new chat with {v0}", { v0: model || endpoint?.name })}
               >
-                {saved ? "Saved as default" : "Make default for this model"}
+                {saved ? tx("Saved as default") : tx("Make default for this model")}
               </button>
             )}
           </div>

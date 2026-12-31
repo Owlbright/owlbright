@@ -49,7 +49,111 @@ func scrollAmount(s string) int {
 	return 6
 }
 
+// scrollRule is a spoken scroll in one direction.
+func scrollRule(pattern, dir string) instantRule {
+	return instantRule{regexp.MustCompile(`^(?:` + pattern + `)$`), func([]string) (instantAction, bool) {
+		return instantAction{tool: "scroll", args: map[string]any{"direction": dir, "amount": 6}}, true
+	}}
+}
+
+// moreRule is "a bit more" in another language.
+func moreRule(pattern string) instantRule {
+	return instantRule{regexp.MustCompile(`^(?:` + pattern + `)$`), func([]string) (instantAction, bool) {
+		return instantAction{more: true}, true
+	}}
+}
+
 var instantPhrases = map[string][]instantRule{
+	"fr": {
+		scrollRule(`(?:fais )?défile(?:r)? vers le bas|descends|plus bas`, "down"),
+		scrollRule(`(?:fais )?défile(?:r)? vers le haut|monte|remonte|plus haut`, "up"),
+		moreRule(`encore|(?:un peu )?plus|continue`),
+		keysRule(`onglet suivant`, "ctrl+tab"),
+		keysRule(`onglet précédent`, "ctrl+shift+tab"),
+		keysRule(`(?:ouvre un )?nouvel onglet`, "cmd+t"),
+		keysRule(`ferme(?:r)? (?:l'|cet |l’)?onglet`, "cmd+w"),
+		keysRule(`(?:page )?précédente|retour|reviens en arrière`, "cmd+["),
+		keysRule(`(?:page )?suivante|avance`, "cmd+]"),
+		keysRule(`recharge(?:r)?(?: la page)?|actualise(?:r)?(?: la page)?`, "cmd+r"),
+		keysRule(`copie(?:r)?(?: ça)?`, "cmd+c"),
+		keysRule(`colle(?:r)?(?: ça)?`, "cmd+v"),
+		keysRule(`annule ça|défais|défaire`, "cmd+z"),
+		keysRule(`(?:sélectionne|tout sélectionner|sélectionne tout)`, "cmd+a"),
+		keysRule(`zoome|agrandis|zoom avant`, "cmd+="),
+		keysRule(`dézoome|réduis|zoom arrière`, "cmd+-"),
+	},
+	"es": {
+		scrollRule(`(?:desplázate |desplaza )?hacia abajo|baja(?: más)?`, "down"),
+		scrollRule(`(?:desplázate |desplaza )?hacia arriba|sube(?: más)?`, "up"),
+		moreRule(`más|un poco más|sigue`),
+		keysRule(`(?:pestaña siguiente|siguiente pestaña)`, "ctrl+tab"),
+		keysRule(`(?:pestaña anterior|anterior pestaña)`, "ctrl+shift+tab"),
+		keysRule(`(?:abre una )?nueva pestaña`, "cmd+t"),
+		keysRule(`cierra (?:la |esta )?pestaña`, "cmd+w"),
+		keysRule(`atrás|vuelve(?: atrás)?|regresa`, "cmd+["),
+		keysRule(`adelante`, "cmd+]"),
+		keysRule(`recarga(?: la página)?|actualiza(?: la página)?`, "cmd+r"),
+		keysRule(`copia(?: eso)?`, "cmd+c"),
+		keysRule(`pega(?: eso)?`, "cmd+v"),
+		keysRule(`deshaz(?: eso)?|deshacer`, "cmd+z"),
+		keysRule(`selecciona todo|seleccionar todo`, "cmd+a"),
+		keysRule(`acerca|amplía|zoom más`, "cmd+="),
+		keysRule(`aleja|reduce|zoom menos`, "cmd+-"),
+	},
+	"pt": {
+		scrollRule(`(?:rola |role )?para baixo|desce|desça`, "down"),
+		scrollRule(`(?:rola |role )?para cima|sobe|suba`, "up"),
+		moreRule(`mais|um pouco mais|continua`),
+		keysRule(`próxima aba`, "ctrl+tab"),
+		keysRule(`aba anterior`, "ctrl+shift+tab"),
+		keysRule(`(?:abre uma |abra uma )?nova aba`, "cmd+t"),
+		keysRule(`fech(?:a|e) (?:a |esta )?aba`, "cmd+w"),
+		keysRule(`volta(?:r)?|volte`, "cmd+["),
+		keysRule(`avança(?:r)?|avance`, "cmd+]"),
+		keysRule(`recarrega(?:r)?(?: a página)?|atualiza(?:r)?(?: a página)?`, "cmd+r"),
+		keysRule(`copia(?:r)?(?: isso)?|copie(?: isso)?`, "cmd+c"),
+		keysRule(`cola(?:r)?(?: isso)?|cole(?: isso)?`, "cmd+v"),
+		keysRule(`desfaz(?:er)?|desfaça`, "cmd+z"),
+		keysRule(`seleciona(?:r)? tudo|selecione tudo`, "cmd+a"),
+		keysRule(`aumenta(?:r)? o zoom|aproxima`, "cmd+="),
+		keysRule(`diminui(?:r)? o zoom|afasta`, "cmd+-"),
+	},
+	"it": {
+		scrollRule(`scorri (?:in )?giù|scendi|più giù`, "down"),
+		scrollRule(`scorri (?:in )?su|sali|più su`, "up"),
+		moreRule(`ancora|(?:un po' )?di più|continua`),
+		keysRule(`(?:scheda successiva|prossima scheda)`, "ctrl+tab"),
+		keysRule(`scheda precedente`, "ctrl+shift+tab"),
+		keysRule(`(?:apri una )?nuova scheda`, "cmd+t"),
+		keysRule(`chiudi (?:la |questa )?scheda`, "cmd+w"),
+		keysRule(`indietro|torna indietro`, "cmd+["),
+		keysRule(`avanti`, "cmd+]"),
+		keysRule(`ricarica(?: la pagina)?|aggiorna(?: la pagina)?`, "cmd+r"),
+		keysRule(`copia(?:lo)?`, "cmd+c"),
+		keysRule(`incolla(?:lo)?`, "cmd+v"),
+		keysRule(`annulla(?: l'ultima)?|annullalo`, "cmd+z"),
+		keysRule(`seleziona tutto`, "cmd+a"),
+		keysRule(`ingrandisci|zoom avanti`, "cmd+="),
+		keysRule(`rimpicciolisci|zoom indietro`, "cmd+-"),
+	},
+	"de": {
+		scrollRule(`(?:nach unten scrollen|scroll(?:e)? (?:nach )?unten|runter(?:scrollen)?|weiter unten)`, "down"),
+		scrollRule(`(?:nach oben scrollen|scroll(?:e)? (?:nach )?oben|hoch(?:scrollen)?|weiter oben)`, "up"),
+		moreRule(`mehr|noch (?:ein bisschen|etwas)(?: mehr)?|weiter`),
+		keysRule(`nächster tab`, "ctrl+tab"),
+		keysRule(`vorheriger tab`, "ctrl+shift+tab"),
+		keysRule(`neuer tab|(?:öffne einen )?neuen tab`, "cmd+t"),
+		keysRule(`(?:schließ(?:e)?|schliess(?:e)?) (?:den |diesen )?tab`, "cmd+w"),
+		keysRule(`zurück|geh zurück`, "cmd+["),
+		keysRule(`vorwärts`, "cmd+]"),
+		keysRule(`neu laden|aktualisier(?:en|e)?(?: die seite)?`, "cmd+r"),
+		keysRule(`kopier(?:en|e)?(?: das)?`, "cmd+c"),
+		keysRule(`einfügen|füg(?:e)? (?:das |es )?ein`, "cmd+v"),
+		keysRule(`rückgängig(?: machen)?`, "cmd+z"),
+		keysRule(`alles auswählen|alle auswählen`, "cmd+a"),
+		keysRule(`vergrößern|reinzoomen`, "cmd+="),
+		keysRule(`verkleinern|rauszoomen`, "cmd+-"),
+	},
 	"en": {
 		{regexp.MustCompile(`^scroll (up|down|left|right)(?: (a (?:little )?bit|a little|a lot|a tad|way|a page|more))?$`), func(m []string) (instantAction, bool) {
 			return instantAction{tool: "scroll", args: map[string]any{"direction": m[1], "amount": scrollAmount(m[2])}}, true
@@ -121,7 +225,7 @@ func parseInstant(text string) (instantAction, bool) {
 	if s == "" || len(s) > 80 {
 		return instantAction{}, false
 	}
-	for _, lang := range []string{"en"} {
+	for _, lang := range []string{"en", "fr", "es", "pt", "it", "de"} {
 		for _, r := range instantPhrases[lang] {
 			if m := r.re.FindStringSubmatch(s); m != nil {
 				act, ok := r.build(m)

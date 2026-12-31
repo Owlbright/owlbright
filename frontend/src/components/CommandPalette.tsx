@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ConversationSummary } from "../types";
 import { api } from "../api";
 
+import { tx } from "../i18n";
 export interface Command {
   id: string;
   label: string;
@@ -48,7 +49,7 @@ export default function CommandPalette({ commands, onOpenChat, onClose }: Props)
       .filter((x) => x.s > 0)
       .sort((a, b) => b.s - a.s)
       .map((x) => ({ key: x.c.id, label: x.c.label, hint: x.c.hint, group: x.c.group, run: x.c.run }));
-    const chatItems = chats.map((c) => ({ key: "chat-" + c.id, label: c.title || "Untitled", hint: c.snippet ? "" : undefined, group: "Chats", run: () => onOpenChat(c.id), snippet: c.snippet }));
+    const chatItems = chats.map((c) => ({ key: "chat-" + c.id, label: c.title || tx("Untitled"), hint: c.snippet ? "" : undefined, group: "Chats", run: () => onOpenChat(c.id), snippet: c.snippet }));
     return ql ? [...cmds.slice(0, 8), ...chatItems] : [...chatItems, ...cmds];
   }, [q, commands, chats, onOpenChat]);
 
@@ -70,7 +71,7 @@ export default function CommandPalette({ commands, onOpenChat, onClose }: Props)
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
         <input
           autoFocus
-          placeholder="Search chats and commands…"
+          placeholder={tx("Search chats and commands…")}
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
@@ -81,7 +82,7 @@ export default function CommandPalette({ commands, onOpenChat, onClose }: Props)
           }}
         />
         <div className="pal-list" ref={listRef}>
-          {items.length === 0 && <div className="muted small pad">No matches</div>}
+          {items.length === 0 && <div className="muted small pad">{tx("No matches")}</div>}
           {items.map((it, i) => {
             const header = it.group !== lastGroup ? <div className="pal-group" key={"g" + it.group + i}>{it.group}</div> : null;
             lastGroup = it.group;

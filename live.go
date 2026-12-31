@@ -327,7 +327,7 @@ func (a *App) liveStart(cfg PilotConfig) error {
 	shot := filepath.Join(os.TempDir(), fmt.Sprintf("owlbright-live-%d.jpg", os.Getpid()))
 	agent := a.livePilotAgent(h, cfg, shot)
 	tools := liveActTools()
-	conn, err := liveDial(ctx, provider, live.model(), key, liveSystem(tools), liveToolDefs())
+	conn, err := liveDial(ctx, provider, live.model(), key, liveSystem(tools)+pilotLanguageNote(a.replyLanguage()), liveToolDefs())
 	if err != nil {
 		cancel()
 		return fmt.Errorf("couldn't connect to %s: %w", liveProviderName(provider), err)

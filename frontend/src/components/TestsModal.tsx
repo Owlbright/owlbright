@@ -4,6 +4,7 @@ import { api, errText, newId, onEvent } from "../api";
 import Markdown from "./Markdown";
 import { timeAgo } from "../lib/format";
 
+import { tx } from "../i18n";
 interface Props {
   settings: Settings;
   onSaveSuites: (suites: TestSuite[]) => void;
@@ -61,25 +62,21 @@ export default function TestsModal({ settings, onSaveSuites, onClose }: Props) {
     <div className="modal-backdrop" onMouseDown={onClose}>
       <div className="modal wide tests" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h2>Model testing</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
+          <h2>{tx("Model testing")}</h2>
+          <button className="icon-btn" onClick={onClose} aria-label={tx("Close")}>
             ✕
           </button>
         </div>
         <div className="tabs">
-          <button className={view === "setup" ? "on" : ""} onClick={() => setView("setup")}>
-            Set up
-          </button>
-          <button className={view === "results" ? "on" : ""} onClick={() => setView("results")}>
-            Results
-          </button>
+          <button className={view === "setup" ? "on" : ""} onClick={() => setView("setup")}>{tx("Set up")}</button>
+          <button className={view === "results" ? "on" : ""} onClick={() => setView("results")}>{tx("Results")}</button>
         </div>
         <div className="modal-body">
           {err && <div className="error small">{err}</div>}
           {view === "setup" && (
             <div className="tests-setup">
               <section>
-                <div className="pop-title">Prompts</div>
+                <div className="pop-title">{tx("Prompts")}</div>
                 <div className="row">
                   <select value={suiteId} onChange={(e) => setSuiteId(e.target.value)}>
                     {suites.map((s) => (
@@ -91,38 +88,32 @@ export default function TestsModal({ settings, onSaveSuites, onClose }: Props) {
                   <button
                     className="small-btn"
                     onClick={() => {
-                      const s = { id: "suite-" + newId(), name: "New set", prompts: [""] };
+                      const s = { id: "suite-" + newId(), name: tx("New set"), prompts: [""] };
                       setSuites((all) => [...all, s]);
                       setSuiteId(s.id);
                     }}
-                  >
-                    New set
-                  </button>
+                  >{tx("New set")}</button>
                   {suites.length > 1 && (
-                    <button className="small-btn" onClick={() => { const rest = suites.filter((s) => s.id !== suiteId); setSuites(rest); setSuiteId(rest[0].id); }}>
-                      Delete set
-                    </button>
+                    <button className="small-btn" onClick={() => { const rest = suites.filter((s) => s.id !== suiteId); setSuites(rest); setSuiteId(rest[0].id); }}>{tx("Delete set")}</button>
                   )}
                 </div>
                 {suite && (
                   <>
-                    <input value={suite.name} onChange={(e) => updateSuite({ name: e.target.value })} placeholder="Name" />
+                    <input value={suite.name} onChange={(e) => updateSuite({ name: e.target.value })} placeholder={tx("Name")} />
                     {suite.prompts.map((p, i) => (
                       <div className="row prompt-row" key={i}>
-                        <textarea rows={2} value={p} placeholder="A prompt you use often" onChange={(e) => updateSuite({ prompts: suite.prompts.map((x, j) => (j === i ? e.target.value : x)) })} />
-                        <button className="icon-btn" title="Remove" onClick={() => updateSuite({ prompts: suite.prompts.filter((_, j) => j !== i) })}>
+                        <textarea rows={2} value={p} placeholder={tx("A prompt you use often")} onChange={(e) => updateSuite({ prompts: suite.prompts.map((x, j) => (j === i ? e.target.value : x)) })} />
+                        <button className="icon-btn" title={tx("Remove")} onClick={() => updateSuite({ prompts: suite.prompts.filter((_, j) => j !== i) })}>
                           ✕
                         </button>
                       </div>
                     ))}
-                    <button className="link small" onClick={() => updateSuite({ prompts: [...suite.prompts, ""] })}>
-                      + Add prompt
-                    </button>
+                    <button className="link small" onClick={() => updateSuite({ prompts: [...suite.prompts, ""] })}>{tx("+ Add prompt")}</button>
                   </>
                 )}
               </section>
               <section>
-                <div className="pop-title">Models</div>
+                <div className="pop-title">{tx("Models")}</div>
                 {settings.endpoints.map((ep) => (
                   <div key={ep.id} className="tm-ep">
                     <div className="muted small">{ep.name}</div>
@@ -131,9 +122,9 @@ export default function TestsModal({ settings, onSaveSuites, onClose }: Props) {
                         <input type="checkbox" checked={isPicked(ep, "")} onChange={() => toggle(ep, "")} /> {ep.name}
                       </label>
                     ) : models[ep.id] === undefined ? (
-                      <div className="muted small">Loading…</div>
+                      <div className="muted small">{tx("Loading…")}</div>
                     ) : models[ep.id].length === 0 ? (
-                      <div className="muted small">Not running, or no models. It will be started for the test if allowed.</div>
+                      <div className="muted small">{tx("Not running, or no models. It will be started for the test if allowed.")}</div>
                     ) : (
                       models[ep.id].map((m) => (
                         <label key={m} className="check">
@@ -143,35 +134,30 @@ export default function TestsModal({ settings, onSaveSuites, onClose }: Props) {
                     )}
                   </div>
                 ))}
-                <div className="pop-title">Options</div>
+                <div className="pop-title">{tx("Options")}</div>
                 <label className="check">
-                  <input type="checkbox" checked={unload} onChange={(e) => setUnload(e.target.checked)} /> Unload each model after its turn, to free memory
-                </label>
-                <label className="field">
-                  Thinking
-                  <select value={thinking} onChange={(e) => setThinking(e.target.value)}>
-                    <option value="">Model default</option>
-                    <option value="on">On</option>
-                    <option value="off">Off</option>
+                  <input type="checkbox" checked={unload} onChange={(e) => setUnload(e.target.checked)} />{" "}{tx("Unload each model after its turn, to free memory")}</label>
+                <label className="field">{tx("Thinking")}<select value={thinking} onChange={(e) => setThinking(e.target.value)}>
+                    <option value="">{tx("Model default")}</option>
+                    <option value="on">{tx("On")}</option>
+                    <option value="off">{tx("Off")}</option>
                   </select>
                 </label>
-                <p className="muted small">Models run one after another, so only one is in memory at a time.</p>
+                <p className="muted small">{tx("Models run one after another, so only one is in memory at a time.")}</p>
               </section>
             </div>
           )}
           {view === "results" && (
             <>
-              {run ? <Results run={run} onRate={async (t, p, r) => setRun(await api.rateTestResult(run.id, t, p, r))} /> : <div className="muted">Run a test, or open one from the list below.</div>}
+              {run ? <Results run={run} onRate={async (t, p, r) => setRun(await api.rateTestResult(run.id, t, p, r))} /> : <div className="muted">{tx("Run a test, or open one from the list below.")}</div>}
               {history.length > 0 && (
                 <div className="tm-history">
-                  <div className="pop-title">Earlier runs</div>
+                  <div className="pop-title">{tx("Earlier runs")}</div>
                   {history.map((h) => (
                     <div key={h.id} className="row hist-row">
-                      <button className="link grow left" onClick={async () => setRun(await api.getTestRun(h.id))}>
-                        {h.suiteName} · {h.models} models · {h.prompts} prompts
-                      </button>
-                      <span className="muted small">{h.status === "running" ? "running" : timeAgo(h.createdAt)}</span>
-                      <button className="icon-btn" title="Delete" onClick={async () => { await api.deleteTestRun(h.id); setHistory((x) => x.filter((y) => y.id !== h.id)); if (run?.id === h.id) setRun(null); }}>
+                      <button className="link grow left" onClick={async () => setRun(await api.getTestRun(h.id))}>{tx("{suiteName} · {models} models · {prompts} prompts", { suiteName: h.suiteName, models: h.models, prompts: h.prompts })}</button>
+                      <span className="muted small">{h.status === "running" ? tx("running") : timeAgo(h.createdAt)}</span>
+                      <button className="icon-btn" title={tx("Delete")} onClick={async () => { await api.deleteTestRun(h.id); setHistory((x) => x.filter((y) => y.id !== h.id)); if (run?.id === h.id) setRun(null); }}>
                         ✕
                       </button>
                     </div>
@@ -183,19 +169,14 @@ export default function TestsModal({ settings, onSaveSuites, onClose }: Props) {
         </div>
         <div className="modal-foot">
           {view === "setup" && dirty && (
-            <button className="secondary" onClick={() => onSaveSuites(suites)}>
-              Save prompts
-            </button>
+            <button className="secondary" onClick={() => onSaveSuites(suites)}>{tx("Save prompts")}</button>
           )}
           <span className="grow" />
           {run?.status === "running" ? (
-            <button className="secondary" onClick={() => void api.stopTests(run.id)}>
-              Stop test
-            </button>
+            <button className="secondary" onClick={() => void api.stopTests(run.id)}>{tx("Stop test")}</button>
           ) : (
             view === "setup" && (
-              <button className="primary" disabled={!picked.length || !suite?.prompts.some((p) => p.trim())} onClick={() => void start()}>
-                Run {picked.length ? `on ${picked.length} model${picked.length > 1 ? "s" : ""}` : ""}
+              <button className="primary" disabled={!picked.length || !suite?.prompts.some((p) => p.trim())} onClick={() => void start()}>{tx("Run")}{" "}{picked.length ? picked.length > 1 ? tx("on {n} models", { n: picked.length }) : tx("on 1 model") : ""}
               </button>
             )
           )}
@@ -226,7 +207,7 @@ function Results({ run, onRate }: { run: TestRun; onRate: (target: number, promp
     <div className="tm-results">
       <div className="row">
         <b className="grow">{run.suiteName}</b>
-        <span className="muted small">{run.status === "running" ? run.current || "Running…" : run.status === "stopped" ? "Stopped" : "Finished"}</span>
+        <span className="muted small">{run.status === "running" ? run.current || tx("Running…") : run.status === "stopped" ? tx("Stopped") : tx("Finished")}</span>
       </div>
       <div className="tm-grid" style={{ gridTemplateColumns: `minmax(160px, 1fr) repeat(${run.targets.length}, minmax(220px, 1.4fr))` }}>
         <div className="tm-h" />
@@ -234,9 +215,9 @@ function Results({ run, onRate }: { run: TestRun; onRate: (target: number, promp
           <div className="tm-h" key={ti}>
             <div className="mem-name">{t.label}</div>
             <div className="muted small">
-              {summary[ti].tps ? `${summary[ti].tps.toFixed(1)} tok/s · ${(summary[ti].ttft / 1000).toFixed(1)}s first token` : "—"}
-              {summary[ti].score !== 0 && ` · score ${summary[ti].score > 0 ? "+" : ""}${summary[ti].score}`}
-              {summary[ti].errors > 0 && ` · ${summary[ti].errors} failed`}
+              {summary[ti].tps ? tx("{v0} tok/s · {v1}s first token", { v0: summary[ti].tps.toFixed(1), v1: (summary[ti].ttft / 1000).toFixed(1) }) : "—"}
+              {summary[ti].score !== 0 && tx(" · score {v0}{score}", { v0: summary[ti].score > 0 ? "+" : "", score: summary[ti].score })}
+              {summary[ti].errors > 0 && tx(" · {errors} failed", { errors: summary[ti].errors })}
             </div>
           </div>
         ))}
@@ -249,7 +230,7 @@ function Results({ run, onRate }: { run: TestRun; onRate: (target: number, promp
               return (
                 <div className={"tm-cell" + (open === key ? " open" : "")} key={ti}>
                   {!r ? (
-                    <span className="muted small">{run.status === "running" ? "waiting…" : "—"}</span>
+                    <span className="muted small">{run.status === "running" ? tx("waiting…") : "—"}</span>
                   ) : r.error ? (
                     <span className="error small">{r.error}</span>
                   ) : (
@@ -259,14 +240,12 @@ function Results({ run, onRate }: { run: TestRun; onRate: (target: number, promp
                       </div>
                       <div className="row gap0 tm-meta">
                         {r.stats && (
-                          <span className="muted small grow">
-                            {r.stats.tokensPerSec.toFixed(0)} tok/s · {(r.stats.ttftMs / 1000).toFixed(1)}s
-                          </span>
+                          <span className="muted small grow">{tx("{v1} tok/s · {v3}s", { v1: r.stats.tokensPerSec.toFixed(0), v3: (r.stats.ttftMs / 1000).toFixed(1) })}</span>
                         )}
-                        <button className={"icon-btn thumb" + (r.rating === 1 ? " on" : "")} title="Good answer" onClick={() => onRate(ti, pi, r.rating === 1 ? 0 : 1)}>
+                        <button className={"icon-btn thumb" + (r.rating === 1 ? " on" : "")} title={tx("Good answer")} onClick={() => onRate(ti, pi, r.rating === 1 ? 0 : 1)}>
                           👍
                         </button>
-                        <button className={"icon-btn thumb" + (r.rating === -1 ? " on" : "")} title="Bad answer" onClick={() => onRate(ti, pi, r.rating === -1 ? 0 : -1)}>
+                        <button className={"icon-btn thumb" + (r.rating === -1 ? " on" : "")} title={tx("Bad answer")} onClick={() => onRate(ti, pi, r.rating === -1 ? 0 : -1)}>
                           👎
                         </button>
                       </div>

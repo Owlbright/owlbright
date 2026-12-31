@@ -46,6 +46,7 @@ import { toMarkdown, toHTML, safeFileName } from "./lib/export";
 import { applyTheme } from "./theme";
 import SetupScreen from "./components/SetupScreen";
 
+import { tx } from "./i18n";
 interface Stream {
   streamId: string;
   convId: string;
@@ -442,7 +443,7 @@ export default function App() {
     if (existing && convStreaming(existing.id)) return;
     const base: Conversation = existing ?? {
       id: newId(),
-      title: ((opts.quick ? "Quick: " : "") + (text || files[0]?.name || "New chat")).replace(/\s+/g, " ").slice(0, 60),
+      title: ((opts.quick ? tx("Quick: ") : "") + (text || files[0]?.name || tx("New chat"))).replace(/\s+/g, " ").slice(0, 60),
       endpointId: settings.activeEndpoint,
       model: settings.activeModel,
       projectId: opts.quick ? undefined : (activeProject ?? undefined),
@@ -487,13 +488,13 @@ export default function App() {
   async function runIndex(pid: string) {
     indexedAt.current.set(pid, Date.now());
     const set = (patch: IndexInfo) => setIndexInfo((m) => ({ ...m, [pid]: { ...m[pid], ...patch } }));
-    set({ working: "Scanning folders…", error: undefined });
+    set({ working: tx("Scanning folders…"), error: undefined });
     try {
       const st = await api.indexProject(pid);
       set({ status: st });
       if (st.embedded < st.chunks) {
         await embedProject(pid, (embedded, chunks) => {
-          set({ working: `Indexing for search by meaning: ${embedded} of ${chunks}`, status: { ...st, embedded, chunks } });
+          set({ working: tx("Indexing for search by meaning: {embedded} of {chunks}", { embedded, chunks }), status: { ...st, embedded, chunks } });
         });
         set({ status: await api.indexStatus(pid) });
       }
@@ -584,13 +585,13 @@ export default function App() {
     const last = [...pathMsgs].reverse().find((m) => m.role === "assistant");
     if (last) {
       await navigator.clipboard.writeText(answerOf(last));
-      setBanner({ text: "Copied the last answer.", kind: "info" });
+      setBanner({ text: tx("Copied the last answer."), kind: "info" });
     }
   };
 
   const exportChat = async (kind: "md" | "html") => {
     if (!active) {
-      setBanner({ text: "Open a chat to export it.", kind: "info" });
+      setBanner({ text: tx("Open a chat to export it."), kind: "info" });
       return;
     }
     try {
@@ -673,39 +674,39 @@ export default function App() {
 
   // ---- render ----
   if (!settings) {
-    return <div className="boot">{banner?.text || "Loading…"}</div>;
+    return <div className="boot">{banner?.text || tx("Loading…")}</div>;
   }
 
   const adv = !!settings.showAdvanced;
   const commands: Command[] = [
-    { id: "pilot-run", label: "Pilot: give your Mac a task", hint: "⌥Space", group: "Commands", run: () => setPilot(true) },
-    { id: "new", label: "New chat", hint: "⌘N", group: "Commands", run: newChat },
-    { id: "quick", label: "Quick ask", hint: "⌘⇧Space", group: "Commands", run: () => setQuick({ convId: null, text: "" }) },
-    { id: "search", label: "Search chats in the sidebar", group: "Commands", run: () => { setCollapsed(false); setTimeout(() => searchRef.current?.focus(), 0); } },
-    { id: "project-new", label: "New project", group: "Commands", run: () => setProjectModal({ project: null }) },
-    ...(currentProject ? [{ id: "project-edit", label: `Edit project “${currentProject.name}”`, group: "Commands", run: () => setProjectModal({ project: currentProject }) }] : []),
-    { id: "copy", label: "Copy the last answer", hint: "⌘⇧C", group: "Commands", run: () => void copyLastAnswer() },
-    { id: "export-md", label: "Export this chat as Markdown", hint: "⌘E", group: "Commands", run: () => void exportChat("md") },
-    { id: "export-html", label: "Export this chat as HTML (for PDF)", group: "Commands", run: () => void exportChat("html") },
-    { id: "import", label: "Import chats from ChatGPT or Claude…", group: "Commands", run: () => void importChats() },
-    { id: "sidebar", label: collapsed ? "Show sidebar" : "Hide sidebar", hint: "⌘B", group: "Commands", run: () => setCollapsed(!collapsed) },
-    { id: "tools", label: settings.toolsEnabled ? "Turn tools off" : "Turn tools on", group: "Commands", run: () => void saveSettings({ ...settings, toolsEnabled: !settings.toolsEnabled }) },
+    { id: "pilot-run", label: tx("Pilot: give your Mac a task"), hint: tx("⌥Space"), group: "Commands", run: () => setPilot(true) },
+    { id: "new", label: tx("New chat"), hint: "⌘N", group: "Commands", run: newChat },
+    { id: "quick", label: tx("Quick ask"), hint: tx("⌘⇧Space"), group: "Commands", run: () => setQuick({ convId: null, text: "" }) },
+    { id: "search", label: tx("Search chats in the sidebar"), group: "Commands", run: () => { setCollapsed(false); setTimeout(() => searchRef.current?.focus(), 0); } },
+    { id: "project-new", label: tx("New project"), group: "Commands", run: () => setProjectModal({ project: null }) },
+    ...(currentProject ? [{ id: "project-edit", label: tx("Edit project “{name}”", { name: currentProject.name }), group: "Commands", run: () => setProjectModal({ project: currentProject }) }] : []),
+    { id: "copy", label: tx("Copy the last answer"), hint: "⌘⇧C", group: "Commands", run: () => void copyLastAnswer() },
+    { id: "export-md", label: tx("Export this chat as Markdown"), hint: "⌘E", group: "Commands", run: () => void exportChat("md") },
+    { id: "export-html", label: tx("Export this chat as HTML (for PDF)"), group: "Commands", run: () => void exportChat("html") },
+    { id: "import", label: tx("Import chats from ChatGPT or Claude…"), group: "Commands", run: () => void importChats() },
+    { id: "sidebar", label: collapsed ? tx("Show sidebar") : tx("Hide sidebar"), hint: "⌘B", group: "Commands", run: () => setCollapsed(!collapsed) },
+    { id: "tools", label: settings.toolsEnabled ? tx("Turn tools off") : tx("Turn tools on"), group: "Commands", run: () => void saveSettings({ ...settings, toolsEnabled: !settings.toolsEnabled }) },
     {
       id: "server",
-      label: status?.state === "ready" || status?.state === "starting" ? "Stop the ds4 server" : "Start the ds4 server",
+      label: status?.state === "ready" || status?.state === "starting" ? tx("Stop the ds4 server") : tx("Start the ds4 server"),
       group: "Commands",
       run: () => void (status?.state === "ready" || status?.state === "starting" ? api.stopServer() : api.startServer()).catch((e) => setBanner({ text: errText(e), kind: "error" })),
     },
-    ...(compare ? [{ id: "cmp-off", label: "Turn compare off", group: "Commands", run: () => setCompare(null) }] : []),
-    ...settings.endpoints.map((e) => ({ id: "use-" + e.id, label: `Use model: ${e.name}`, group: "Models", run: () => void saveSettings({ ...settings, activeEndpoint: e.id, activeModel: "" }) })),
-    ...settings.endpoints.filter((e) => adv && e.id !== settings.activeEndpoint).map((e) => ({ id: "cmp-" + e.id, label: `Compare with: ${e.name}`, group: "Models", run: () => setCompare({ endpointId: e.id, model: "" }) })),
-    { id: "library", label: "Model library: installed models, downloads, disk space", group: "Models", run: () => setLibrary(true) },
-    ...(adv ? [{ id: "testing", label: "Model testing: compare models on your own prompts", group: "Models", run: () => setTests(true) }] : []),
-    { id: "proj-all", label: "Show all chats", group: "Projects", run: () => setActiveProject(null) },
-    ...projects.map((p) => ({ id: "proj-" + p.id, label: `Open project: ${p.name}`, group: "Projects", run: () => { setActiveProject(p.id); newChat(); } })),
+    ...(compare ? [{ id: "cmp-off", label: tx("Turn compare off"), group: "Commands", run: () => setCompare(null) }] : []),
+    ...settings.endpoints.map((e) => ({ id: "use-" + e.id, label: tx("Use model: {name}", { name: e.name }), group: "Models", run: () => void saveSettings({ ...settings, activeEndpoint: e.id, activeModel: "" }) })),
+    ...settings.endpoints.filter((e) => adv && e.id !== settings.activeEndpoint).map((e) => ({ id: "cmp-" + e.id, label: tx("Compare with: {name}", { name: e.name }), group: "Models", run: () => setCompare({ endpointId: e.id, model: "" }) })),
+    { id: "library", label: tx("Model library: installed models, downloads, disk space"), group: "Models", run: () => setLibrary(true) },
+    ...(adv ? [{ id: "testing", label: tx("Model testing: compare models on your own prompts"), group: "Models", run: () => setTests(true) }] : []),
+    { id: "proj-all", label: tx("Show all chats"), group: "Projects", run: () => setActiveProject(null) },
+    ...projects.map((p) => ({ id: "proj-" + p.id, label: tx("Open project: {name}", { name: p.name }), group: "Projects", run: () => { setActiveProject(p.id); newChat(); } })),
     ...(["general", "endpoints", "pilot", "tools", "voice", "phone", "data", ...(adv ? ["prompts", "schedules", "integrations", "server"] : [])] as Tab[]).map((t) => ({
       id: "set-" + t,
-      label: `Settings: ${{ general: "General, appearance, open at login", endpoints: "Models", pilot: "Pilot and privacy (never-touch apps)", tools: "Tools (images, web search, MCP)", prompts: "Prompts", voice: "Voice (speech input, read aloud)", schedules: "Scheduled prompts", phone: "Phone access (Tailscale)", integrations: "Other apps (API, Claude Code, Shortcuts)", server: "ds4 server", data: "Data, encryption and import" }[t]}`,
+      label: tx("Settings: {v0}", { v0: { general: tx("General, appearance, open at login"), endpoints: tx("Models"), pilot: tx("Pilot and privacy (never-touch apps)"), tools: tx("Tools (images, web search, MCP)"), prompts: tx("Prompts"), voice: tx("Voice (speech input, read aloud)"), schedules: tx("Scheduled prompts"), phone: tx("Phone access (Tailscale)"), integrations: tx("Other apps (API, Claude Code, Shortcuts)"), server: tx("ds4 server"), data: tx("Data, encryption and import") }[t] }),
       hint: t === "general" ? "⌘," : undefined,
       group: "Settings",
       run: () => setShowSettings(t),
@@ -714,9 +715,9 @@ export default function App() {
 
   const loading = !!ep?.managed && status?.state === "starting";
   const placeholder = loading
-    ? "The model is loading. You can type now; it will answer when ready."
+    ? tx("The model is loading. You can type now; it will answer when ready.")
     : ep?.managed && (status?.state === "stopped" || status?.state === "error")
-      ? `Message ${ep.name} (it starts when you send)`
+      ? tx("Message {name} (it starts when you send)", { name: ep.name })
       : "Message " + (ep?.name ?? "the model");
   const limit = ep ? (ep.managed ? settings.server.ctx : ep.contextTokens) : 0;
   const ctx = contextUsed(pathMsgs, settings.systemPrompt, currentProject);
@@ -766,9 +767,9 @@ export default function App() {
                       <span className="mono">{s.model}</span>
                       <span className="grow" />
                       {s.id === m.id ? (
-                        <span className="badge">Continuing with this</span>
+                        <span className="badge">{tx("Continuing with this")}</span>
                       ) : (
-                        <button className="link small" disabled={activeStreaming} onClick={() => switchTo(conv, s.id)}>Continue with this</button>
+                        <button className="link small" disabled={activeStreaming} onClick={() => switchTo(conv, s.id)}>{tx("Continue with this")}</button>
                       )}
                     </div>
                     <MessageView msg={s} compact streaming={streamingIds.has(s.id)} statusLine={statusLines[s.id]} isLast={false} onToolDecision={decideTool} speaking={speakingId === s.id} onSpeak={() => void speak(s)} onOpenSource={openSource} />
@@ -846,11 +847,11 @@ export default function App() {
           <div className="row gap0 no-drag">
             <ModelPicker endpoints={settings.endpoints} endpointId={settings.activeEndpoint} model={settings.activeModel} onChange={(e, m) => void saveSettings({ ...settings, activeEndpoint: e, activeModel: m })} refreshKey={refreshKey} status={settings.endpoints.some((e) => e.managed) ? status : null} />
             {currentProject && (
-              <button className="project-chip" onClick={() => setProjectModal({ project: currentProject })} title="Edit project">
+              <button className="project-chip" onClick={() => setProjectModal({ project: currentProject })} title={tx("Edit project")}>
                 <FolderIcon /> {currentProject.name}
               </button>
             )}
-            {compare && <span className="badge" title="Each message goes to both models">Comparing with {targetLabel(settings.endpoints, compare)}</span>}
+            {compare && <span className="badge" title={tx("Each message goes to both models")}>{tx("Comparing with {endpoints}", { endpoints: targetLabel(settings.endpoints, compare) })}</span>}
             <ChatSettings
               settings={settings}
               endpoint={ep}
@@ -862,9 +863,9 @@ export default function App() {
           </div>
           <div className="topbar-right">
             <MemoryPill refreshKey={refreshKey} />
-            <button className="search-btn no-drag" title="Search and commands (⌘K)" onClick={() => setPalette(true)}>
+            <button className="search-btn no-drag" title={tx("Search and commands (⌘K)")} onClick={() => setPalette(true)}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-              <span>Search and commands</span>
+              <span>{tx("Search and commands")}</span>
               <kbd>⌘K</kbd>
             </button>
           </div>
@@ -893,42 +894,40 @@ export default function App() {
           </>
         ) : (
           <div className="empty">
-            <h1>What should we work on?</h1>
+            <h1>{tx("What should we work on?")}</h1>
             <p className="muted">
-              {currentProject ? <>New chat in <b>{currentProject.name}</b>. </> : null}Everything runs on this Mac. Nothing leaves it.
-            </p>
+              {currentProject ? <>{tx("New chat in")}{" "}<b>{currentProject.name}</b>. </> : null}{tx("Everything runs on this Mac. Nothing leaves it.")}</p>
             <div className="empty-composer">{composer}</div>
             {!currentProject && (
               <div className="starters">
                 <button className="starter" onClick={() => setPilot(true)}>
-                  <span className="starter-title"><PilotIcon /> Do it on my Mac</span>
-                  <span className="starter-text">Pilot clicks and types in your apps. You approve anything risky.</span>
+                  <span className="starter-title"><PilotIcon />{" "}{tx("Do it on my Mac")}</span>
+                  <span className="starter-text">{tx("Pilot clicks and types in your apps. You approve anything risky.")}</span>
                 </button>
                 <button className="starter" onClick={() => setProjectModal({ project: null })}>
-                  <span className="starter-title"><FolderIcon /> Chat with a folder</span>
-                  <span className="starter-text">Point at notes, docs or code. It is indexed on this Mac.</span>
+                  <span className="starter-title"><FolderIcon />{" "}{tx("Chat with a folder")}</span>
+                  <span className="starter-text">{tx("Point at notes, docs or code. It is indexed on this Mac.")}</span>
                 </button>
                 <button
                   className="starter"
                   onClick={() => {
                     if (!settings.mediaEnabled) return setShowSettings("tools");
-                    composerRef.current?.setText("Make an image of ");
+                    composerRef.current?.setText(tx("Make an image of "));
                     composerRef.current?.focus();
                   }}
                 >
-                  <span className="starter-title"><ImageIcon /> Make an image</span>
-                  <span className="starter-text">{settings.mediaEnabled ? "Describe it and the image is made on this Mac." : "Turn on image making in Settings, then just ask."}</span>
+                  <span className="starter-title"><ImageIcon />{" "}{tx("Make an image")}</span>
+                  <span className="starter-text">{settings.mediaEnabled ? tx("Describe it and the image is made on this Mac.") : tx("Turn on image making in Settings, then just ask.")}</span>
                 </button>
               </div>
             )}
             <p className="muted small hints">
-              <kbd>⌘K</kbd> search and commands · <kbd>⌘⇧Space</kbd> quick ask · <kbd>/</kbd> saved prompts
-            </p>
+              <kbd>⌘K</kbd>{" "}{tx("search and commands ·")}{" "}<kbd>⌘⇧Space</kbd>{" "}{tx("quick ask ·")}{" "}<kbd>/</kbd>{" "}{tx("saved prompts")}</p>
           </div>
         )}
       </main>
       {panel && <PreviewPanel item={panel} onClose={() => setPanel(null)} />}
-      {dragging && <div className="drop-overlay">Drop files or images to attach</div>}
+      {dragging && <div className="drop-overlay">{tx("Drop files or images to attach")}</div>}
       {palette && <CommandPalette commands={commands} onOpenChat={(id) => void openConv(id)} onClose={() => setPalette(false)} />}
       {quick && (
         <QuickAsk

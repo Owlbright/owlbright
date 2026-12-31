@@ -5,6 +5,7 @@ import { startRecording, type Recording } from "../lib/recorder";
 import { api, errText, inWails } from "../api";
 import { FileIcon } from "./MessageView";
 
+import { tx } from "../i18n";
 export interface ComposerHandle {
   focus: () => void;
   setText: (t: string) => void;
@@ -89,7 +90,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       setMic("recording");
     } catch (e) {
       setMic("idle");
-      setErr(errText(e).includes("Permission") || errText(e).includes("NotAllowed") ? "The microphone is blocked. Allow it for Owlbright in System Settings → Privacy & Security → Microphone." : errText(e));
+      setErr(errText(e).includes("Permission") || errText(e).includes("NotAllowed") ? tx("The microphone is blocked. Allow it for Owlbright in System Settings → Privacy & Security → Microphone.") : errText(e));
     }
   };
 
@@ -178,10 +179,10 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             {files.map((f, i) => (
               <span key={i} className={"chip" + (f.kind === "image" ? " img" : "")}>
                 {f.kind === "image" ? <img src={f.content} alt="" /> : <FileIcon />} {f.name} <em>{formatBytes(f.size)}</em>
-                <button aria-label="Remove" onClick={() => setFiles(files.filter((_, j) => j !== i))}>×</button>
+                <button aria-label={tx("Remove")} onClick={() => setFiles(files.filter((_, j) => j !== i))}>×</button>
               </span>
             ))}
-            {busy > 0 && <span className="chip muted">Reading file…</span>}
+            {busy > 0 && <span className="chip muted">{tx("Reading file…")}</span>}
           </div>
         )}
         <textarea
@@ -211,7 +212,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           }}
         />
         <div className="composer-bar">
-          <button className="icon-btn" title="Attach files or images" onClick={() => input.current?.click()}>
+          <button className="icon-btn" title={tx("Attach files or images")} onClick={() => input.current?.click()}>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </svg>
@@ -229,7 +230,7 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
           {toolbar}
           <button
             className={"icon-btn mic" + (mic === "recording" ? " on" : "")}
-            title={mic === "recording" ? "Stop and transcribe" : voiceReady ? "Speak (whisper.cpp on this Mac)" : "Set up voice input"}
+            title={mic === "recording" ? tx("Stop and transcribe") : voiceReady ? tx("Speak (whisper.cpp on this Mac)") : tx("Set up voice input")}
             onClick={() => void toggleMic()}
             style={mic === "recording" ? { boxShadow: `0 0 0 ${native ? 4 : 2 + level * 6}px rgba(201,100,66,0.25)` } : undefined}
           >
@@ -242,14 +243,14 @@ const Composer = forwardRef<ComposerHandle, Props>(function Composer(
               </svg>
             )}
           </button>
-          <span className="hint">{compact ? "" : prompts.length ? "Type / for saved prompts" : "Enter to send, Shift+Enter for a new line"}</span>
+          <span className="hint">{compact ? "" : prompts.length ? tx("Type / for saved prompts") : tx("Enter to send, Shift+Enter for a new line")}</span>
           {meter}
           {streaming ? (
-            <button className="send stop" title="Stop (Esc)" onClick={onStop}>
+            <button className="send stop" title={tx("Stop (Esc)")} onClick={onStop}>
               <svg width="14" height="14" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" /></svg>
             </button>
           ) : (
-            <button className="send" title="Send" disabled={!canSend} onClick={send}>
+            <button className="send" title={tx("Send")} disabled={!canSend} onClick={send}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 19V5M5 12l7-7 7 7" />
               </svg>

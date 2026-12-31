@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { DownloadJob, PilotSmallModel } from "../types";
 import { api, errText, onEvent } from "../api";
 
+import { tx } from "../i18n";
 // One-click Qwen3-VL, the small vision model that runs on this Mac. Used by
 // first-run setup (starter: the big "set it up for me" block), the model
 // library and Pilot settings. With forPilot it also becomes Pilot's click
@@ -49,29 +50,24 @@ export default function SmallModelCard({ forPilot, starter, inUse, onDone }: { f
     return (
       <div className="setup-starter">
         <div className="setup-starter-head">
-          <strong>Recommended: {small.name}</strong>
-          <span className="rec">Free</span>
+          <strong>{tx("Recommended: {name}", { name: small.name })}</strong>
+          <span className="rec">{tx("Free")}</span>
         </div>
-        <p className="small">
-          A model is the AI that answers you. {small.name} is small (about {small.sizeGB} GB), runs on this Mac without internet, reads images and can use your apps with Pilot. You can add bigger
-          models later.
-        </p>
+        <p className="small">{tx("A model is the AI that answers you. {name} is small (about {sizeGB} GB), runs on this Mac without internet, reads images and can use your apps with Pilot. You can add bigger models later.", { name: small.name, sizeGB: small.sizeGB })}</p>
         {done ? (
-          <p className="small ok-text">Ready. {small.name} is set up on this Mac.</p>
+          <p className="small ok-text">{tx("Ready. {name} is set up on this Mac.", { name: small.name })}</p>
         ) : downloading ? (
           <p className="small">
-            <span className="spinner" /> {small.needsEngine && !job.total ? progress : `Downloading ${small.name}: ${progress}`}
+            <span className="spinner" /> {small.needsEngine && !job.total ? progress : tx("Downloading {name}: {progress}", { name: small.name, progress })}
           </p>
         ) : (
           <>
-            <button type="button" className="primary" onClick={get} disabled={!!small.problem}>
-              Set it up for me
-            </button>
+            <button type="button" className="primary" onClick={get} disabled={!!small.problem}>{tx("Set it up for me")}</button>
             <p className="muted small">
               {small.problem ||
                 (small.needsEngine
-                  ? "This installs LM Studio, the free app that runs models on your Mac, then downloads the model. It takes a few minutes; you can keep using your Mac."
-                  : "This downloads the model. It takes a few minutes; you can keep using your Mac.")}
+                  ? tx("This installs LM Studio, the free app that runs models on your Mac, then downloads the model. It takes a few minutes; you can keep using your Mac.")
+                  : tx("This downloads the model. It takes a few minutes; you can keep using your Mac."))}
             </p>
           </>
         )}
@@ -82,25 +78,23 @@ export default function SmallModelCard({ forPilot, starter, inUse, onDone }: { f
 
   let body;
   if (done) {
-    body = <span className="small">{forPilot ? `Using ${small.name} on this Mac.` : `${small.name} is installed. Pick it in the model menu.`}</span>;
+    body = <span className="small">{forPilot ? tx("Using {name} on this Mac.", { name: small.name }) : tx("{name} is installed. Pick it in the model menu.", { name: small.name })}</span>;
   } else if (downloading) {
     body = (
-      <span className="small">
-        Getting {small.name}: {progress}
-      </span>
+      <span className="small">{tx("Getting {name}: {progress}", { name: small.name, progress })}</span>
     );
   } else {
     body = (
       <>
         <button type="button" className="secondary" onClick={get} disabled={!!small.problem}>
-          {small.installed ? `Use ${small.name}` : `Get ${small.name} (about ${small.sizeGB} GB)`}
+          {small.installed ? tx("Use {name}", { name: small.name }) : tx("Get {name} (about {sizeGB} GB)", { name: small.name, sizeGB: small.sizeGB })}
         </button>
         <span className="muted small">
           {small.problem ||
             (forPilot
-              ? "A small vision model from Alibaba's Qwen team (Apache 2.0) that runs on this Mac. It finds things on screen and handles routine steps fast."
-              : "A small, fast model from Alibaba's Qwen team (Apache 2.0) that reads images and runs well on any Mac. Good for quick chats and for Pilot.")}
-          {small.needsEngine && !small.problem ? " Installs LM Studio (free) first." : ""}
+              ? tx("A small vision model from Alibaba's Qwen team (Apache 2.0) that runs on this Mac. It finds things on screen and handles routine steps fast.")
+              : tx("A small, fast model from Alibaba's Qwen team (Apache 2.0) that reads images and runs well on any Mac. Good for quick chats and for Pilot."))}
+          {small.needsEngine && !small.problem ? tx(" Installs LM Studio (free) first.") : ""}
         </span>
       </>
     );

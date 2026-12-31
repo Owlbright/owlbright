@@ -362,6 +362,7 @@ export interface Settings {
   search: { braveKey?: string; braveKeyInKeychain?: boolean };
   pilot: PilotConfig;
   theme?: Theme;
+  language?: string;
   showAdvanced?: boolean;
   setupDone?: boolean;
   openAtLogin?: boolean;

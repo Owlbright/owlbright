@@ -3,7 +3,8 @@ import type { FitCheck, LoadedModel, MemoryStatus } from "../types";
 import { api, errText } from "../api";
 import { fmtBytes } from "../lib/format";
 
-const SOURCE: Record<string, string> = { ds4: "ds4", lmstudio: "LM Studio", ollama: "Ollama" };
+import { tx } from "../i18n";
+const SOURCE: Record<string, string> = { ds4: tx("ds4"), lmstudio: tx("LM Studio"), ollama: tx("Ollama") };
 
 function ModelRow({ m, onUnload }: { m: LoadedModel; onUnload: (m: LoadedModel) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
@@ -29,7 +30,7 @@ function ModelRow({ m, onUnload }: { m: LoadedModel; onUnload: (m: LoadedModel) 
             }
           }}
         >
-          {busy ? "Unloading…" : "Unload"}
+          {busy ? tx("Unloading…") : tx("Unload")}
         </button>
       )}
     </div>
@@ -72,26 +73,22 @@ export default function MemoryPill({ refreshKey }: { refreshKey: number }) {
   };
   return (
     <div className="mem-wrap no-drag" ref={box}>
-      <button className={"mem-pill " + level} onClick={() => setOpen(!open)} title="Memory in use">
+      <button className={"mem-pill " + level} onClick={() => setOpen(!open)} title={tx("Memory in use")}>
         <span className="mem-bar">
           <i style={{ width: `${Math.round(pct * 100)}%` }} />
-        </span>
-        {Math.round(mem.usedBytes / 2 ** 30)}/{Math.round(mem.totalBytes / 2 ** 30)} GB
-      </button>
+        </span>{tx("{v1}/{v3} GB", { v1: Math.round(mem.usedBytes / 2 ** 30), v3: Math.round(mem.totalBytes / 2 ** 30) })}</button>
       {open && (
         <div className="popover mem-pop">
-          <div className="pop-title">Memory</div>
+          <div className="pop-title">{tx("Memory")}</div>
           <div className="mem-big">
             <span className="mem-bar wide">
               <i className={level} style={{ width: `${Math.round(pct * 100)}%` }} />
             </span>
-            <div className="muted small">
-              {fmtBytes(mem.usedBytes)} used · {fmtBytes(mem.availableBytes)} free of {fmtBytes(mem.totalBytes)}
-              {mem.pressure !== "unknown" && mem.pressure !== "normal" ? ` · memory pressure ${mem.pressure}` : ""}
+            <div className="muted small">{tx("{usedBytes} used · {availableBytes} free of {totalBytes}", { usedBytes: fmtBytes(mem.usedBytes), availableBytes: fmtBytes(mem.availableBytes), totalBytes: fmtBytes(mem.totalBytes) })}{mem.pressure !== "unknown" && mem.pressure !== "normal" ? tx(" · memory pressure {pressure}", { pressure: mem.pressure }) : ""}
             </div>
           </div>
-          <div className="pop-title">Loaded models</div>
-          {mem.models.length === 0 && <div className="muted small pad-s">No models are loaded right now.</div>}
+          <div className="pop-title">{tx("Loaded models")}</div>
+          {mem.models.length === 0 && <div className="muted small pad-s">{tx("No models are loaded right now.")}</div>}
           {mem.models.map((m) => (
             <ModelRow key={m.source + m.id} m={m} onUnload={unload} />
           ))}
@@ -112,13 +109,13 @@ export function FitDialog({ fit, onCancel, onContinue }: { fit: FitCheck; onCanc
     <div className="modal-backdrop" onMouseDown={onCancel}>
       <div className="modal narrow" onMouseDown={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h2>This model may not fit in memory</h2>
+          <h2>{tx("This model may not fit in memory")}</h2>
         </div>
         <div className="modal-body">
-          <p>{fit.message} Loading it anyway can make your Mac slow while it swaps to disk.</p>
+          <p>{tx("{message} Loading it anyway can make your Mac slow while it swaps to disk.", { message: fit.message })}</p>
           {others.length > 0 && (
             <>
-              <p className="muted small">Unload another model to make room:</p>
+              <p className="muted small">{tx("Unload another model to make room:")}</p>
               {others.map((m) => (
                 <ModelRow
                   key={m.source + m.id}
@@ -139,11 +136,9 @@ export function FitDialog({ fit, onCancel, onContinue }: { fit: FitCheck; onCanc
           {err && <div className="error small">{err}</div>}
         </div>
         <div className="modal-foot">
-          <button className="secondary" onClick={onCancel}>
-            Cancel
-          </button>
+          <button className="secondary" onClick={onCancel}>{tx("Cancel")}</button>
           <button className="primary" onClick={onContinue}>
-            {enough ? "Send" : "Send anyway"}
+            {enough ? tx("Send") : tx("Send anyway")}
           </button>
         </div>
       </div>

@@ -105,8 +105,8 @@ type pilotHelper struct {
 
 // startPilotHelper runs the helper as a child program (development builds
 // without the bundled helper app).
-func startPilotHelper(bin, logPath string, onEvent func(helperEvent)) (*pilotHelper, error) {
-	cmd := exec.Command(bin)
+func startPilotHelper(bin, logPath, lang string, onEvent func(helperEvent)) (*pilotHelper, error) {
+	cmd := exec.Command(bin, "--lang", lang)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -131,7 +131,7 @@ func startPilotHelper(bin, logPath string, onEvent func(helperEvent)) (*pilotHel
 // startPilotApp opens "Owlbright Pilot.app" as its own app and talks to it
 // over a socket. macOS then gives permissions to that app, which only
 // changes when Pilot's own code does, so rebuilding Owlbright keeps them.
-func startPilotApp(app, sock string, onEvent func(helperEvent)) (*pilotHelper, error) {
+func startPilotApp(app, sock, lang string, onEvent func(helperEvent)) (*pilotHelper, error) {
 	_ = os.Remove(sock)
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -141,7 +141,7 @@ func startPilotApp(app, sock string, onEvent func(helperEvent)) (*pilotHelper, e
 		ln.Close()
 		_ = os.Remove(sock)
 	}()
-	if out, err := pilotRun("open", "-n", "-g", "-a", app, "--args", "--connect", sock); err != nil {
+	if out, err := pilotRun("open", "-n", "-g", "-a", app, "--args", "--lang", lang, "--connect", sock); err != nil {
 		return nil, fmt.Errorf("couldn't start Owlbright Pilot: %s", lastLine(out, err))
 	}
 	if ul, ok := ln.(*net.UnixListener); ok {
@@ -511,13 +511,13 @@ func (a *App) pilotHelper() (*pilotHelper, error) {
 		}
 		if app != "" {
 			sock := filepath.Join(os.TempDir(), fmt.Sprintf("owlbright-pilot-%d.sock", os.Getpid()))
-			return startPilotApp(app, sock, a.onPilotEvent)
+			return startPilotApp(app, sock, a.replyLanguage(), a.onPilotEvent)
 		}
 		bin, err := pilotBin(a.store.Dir())
 		if err != nil {
 			return nil, err
 		}
-		return startPilotHelper(bin, filepath.Join(a.store.Dir(), "pilot.log"), a.onPilotEvent)
+		return startPilotHelper(bin, filepath.Join(a.store.Dir(), "pilot.log"), a.replyLanguage(), a.onPilotEvent)
 	}()
 	m.mu.Lock()
 	m.building = false
@@ -755,10 +755,13 @@ func (a *App) pilotIdleMic() {
 }
 
 var (
-	yesRe  = regexp.MustCompile(`(?i)^(yes|yeah|yep|sure|ok|okay|allow|go ahead|do it|go|fine|please do|confirm)\b`)
-	allRe  = regexp.MustCompile(`(?i)\b(allow all|yes to all|all of them|don't ask again|do all)\b`)
-	noRe   = regexp.MustCompile(`(?i)^(no|nope|skip|don't|do not|not that|nah)\b`)
-	stopRe = regexp.MustCompile(`(?i)^(stop|cancel|abort|never ?mind|quit|halt)\b[.!]*$`)
+	// Spoken answers in English, French, Spanish, Portuguese, Italian and
+	// German. Words end at a space or punctuation, since \b doesn't see
+	// accented letters.
+	yesRe  = regexp.MustCompile(`(?i)^(yes|yeah|yep|sure|ok|okay|allow|go ahead|do it|go|fine|please do|confirm|oui|ouais|d'accord|vas-y|allez-y|autorise|autoriser|sí|claro|vale|dale|adelante|permitir|permite|sim|pode|permita|sì|certo|va bene|vai|procedi|consenti|ja|klar|erlauben|erlaube)(?:$|[\s,.!?])`)
+	allRe  = regexp.MustCompile(`(?i)(allow all|yes to all|all of them|don't ask again|do all|tout autoriser|autorise tout|oui à tout|oui pour tout|permitir todo|permite todo|sí a todo|permitir tudo|sim para tudo|consenti tutto|sì a tutto|alles erlauben|alle erlauben|ja zu allem)(?:$|[\s,.!?])`)
+	noRe   = regexp.MustCompile(`(?i)^(no|nope|skip|don't|do not|not that|nah|non|pas ça|passe|ignore|salta|saltar|omitir|não|nao|pula|pular|ignorar|ignora|nein|nicht|überspringen|überspring)(?:$|[\s,.!?])`)
+	stopRe = regexp.MustCompile(`(?i)^(stop|cancel|abort|never ?mind|quit|halt|arrête|arrête-toi|annule|annuler|para|parar|detente|detén|cancela|cancelar|pare|cancele|fermati|ferma|basta|annulla|stopp|abbrechen|hör auf|aufhören)[.!]*$`)
 )
 
 // pilotSpeech handles a finished spoken sentence.
@@ -1130,6 +1133,7 @@ func (a *App) runPilot(ctx context.Context, cfg PilotConfig, task, earlier strin
 	agent := &pilotAgent{
 		io:    h,
 		cfg:   cfg,
+		lang:  a.replyLanguage(),
 		show:  show,
 		extra: a.pilotExtra(),
 		model: func(ctx context.Context, msgs []oaMessage, tools []ToolDef, strong bool) (modelTurn, error) {

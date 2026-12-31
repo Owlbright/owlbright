@@ -360,7 +360,7 @@ func (a *App) runSchedule(sc Schedule, file string) {
 		p := a.resolveParams(ep, model, nil)
 		opt := chatOptions{Model: model, Temperature: p.Temperature, MaxTokens: p.MaxTokens, Thinking: p.Thinking, Kind: ep.Kind, ContextTokens: ep.ContextTokens}
 		col := &collector{}
-		done := NewChatService(col.emit).run(ctx, ep, opt, buildMessages(withToday(system, time.Now()), []Message{user}), "schedule")
+		done := NewChatService(col.emit).run(ctx, ep, opt, buildMessages(withLanguage(withToday(system, time.Now()), a.replyLanguage()), []Message{user}), "schedule")
 		release()
 		reply.Content, reply.Stats, reply.Error = col.text(), done.Stats, done.Error
 		if done.Model != "" {

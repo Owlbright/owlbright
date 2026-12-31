@@ -425,7 +425,7 @@ while IFS= read -r line; do
 done
 `), 0o755)
 	events := make(chan helperEvent, 4)
-	h, err := startPilotHelper(script, "", func(e helperEvent) { events <- e })
+	h, err := startPilotHelper(script, "", "en", func(e helperEvent) { events <- e })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -870,7 +870,7 @@ func TestPilotAppOverSocket(t *testing.T) {
 		return "", nil
 	}
 	events := make(chan helperEvent, 2)
-	h, err := startPilotApp("/Applications/Owlbright Pilot.app", sock, func(e helperEvent) { events <- e })
+	h, err := startPilotApp("/Applications/Owlbright Pilot.app", sock, "en", func(e helperEvent) { events <- e })
 	if err != nil {
 		t.Fatal(err)
 	}

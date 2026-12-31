@@ -159,6 +159,9 @@ type Settings struct {
 	Pilot PilotConfig `json:"pilot"`
 	// Theme is the app's look: "dark", "light" or "auto" (follow macOS).
 	Theme string `json:"theme"`
+	// Language is the interface language: "" follows macOS, else en, fr,
+	// es, pt, it or de (frontend/src/locales).
+	Language string `json:"language,omitempty"`
 	// ShowAdvanced shows the tools for experts: model tests, compare,
 	// connections (MCP), the local API, schedules and the ds4 server.
 	ShowAdvanced bool `json:"showAdvanced"`
