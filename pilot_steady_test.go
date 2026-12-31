@@ -47,6 +47,32 @@ func TestPilotNoEffectEndsTheTurn(t *testing.T) {
 	}
 }
 
+// A focus ring or a few letters change no thumbnail cell but do change
+// full-size pixels: that is not "nothing happened" (seen live: clicks on
+// Submit, a grid and Excel's name box were refused, and tasks ended stuck).
+func TestPilotSmallChangeIsAnEffect(t *testing.T) {
+	for _, c := range []struct {
+		settle string
+		noEff  bool
+	}{
+		{`{"ok":true,"changed":0,"total":1000,"fine":40}`, false},
+		{`{"ok":true,"changed":0,"total":1000,"fine":-1}`, false},
+		{`{"ok":true,"changed":0,"total":1000,"fine":3}`, true},
+		{`{"ok":true,"changed":0,"total":1000,"fine":0}`, true},
+	} {
+		io := steadyIO(c.settle)
+		s := &scripted{turns: []modelTurn{
+			calls([2]string{"click", `{"id":7}`}, [2]string{"press_key", `{"keys":"return"}`}),
+			call("done", `{"summary":"ok"}`),
+		}}
+		g, _ := newTestAgent(t, io, s, PilotConfig{})
+		_, _ = g.Run(context.Background(), "share", "")
+		if got := strings.Contains(seenText(s), "Nothing on the screen changed"); got != c.noEff {
+			t.Errorf("%s: no-effect reported %v, want %v", c.settle, got, c.noEff)
+		}
+	}
+}
+
 func TestPilotBigChangeSkipsTheRest(t *testing.T) {
 	io := steadyIO(`{"ok":true,"changed":400,"total":1000}`)
 	s := &scripted{turns: []modelTurn{

@@ -33,7 +33,11 @@ type settleResult struct {
 	OK      bool `json:"ok"`
 	Changed int  `json:"changed"` // thumbnail cells that differ from before the action
 	Total   int  `json:"total"`
-	Ms      int  `json:"ms"`
+	// Fine counts full-size pixels that changed (nil from an older helper,
+	// -1 when it couldn't tell). The cells alone missed small changes: a
+	// focus ring, a few letters, a tab title.
+	Fine *int `json:"fine"`
+	Ms   int  `json:"ms"`
 }
 
 // bigChange: at least this share of the screen changed.
@@ -80,6 +84,16 @@ func (g *pilotAgent) settleAfter(ctx context.Context, name string) (settleResult
 	return r, true
 }
 
+// fineNoise is how many full-size pixels may change with nothing done: a
+// blinking text cursor is a few pixels.
+const fineNoise = 6
+
+// smallChange is true when the full-size picture saw a change the cells
+// averaged away.
+func (r settleResult) smallChange() bool {
+	return r.Fine != nil && (*r.Fine > fineNoise || *r.Fine < 0)
+}
+
 // noEffectReason says why an action that changed nothing probably failed.
 func noEffectReason(name string, a pilotArgs) string {
 	switch name {
@@ -110,7 +124,7 @@ func (g *pilotAgent) afterAction(ctx context.Context, name string, a pilotArgs, 
 		_ = sleepCtx(ctx, g.settle)
 		return "", ""
 	}
-	if r.Changed == 0 && effectTools[name] && !(name == "press_key" && quietKeys[strings.ToLower(string(a.Keys))]) {
+	if r.Changed == 0 && !r.smallChange() && effectTools[name] && !(name == "press_key" && quietKeys[strings.ToLower(string(a.Keys))]) {
 		reason := noEffectReason(name, a)
 		// The second time the same action does nothing on the same screen,
 		// it is refused from then on: once can be a slow app.

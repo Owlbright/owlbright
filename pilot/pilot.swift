@@ -3331,6 +3331,17 @@ app.run()
 struct Thumb {
     var px: [UInt8]
     let cols: Int, rows: Int
+    // fine is the same capture at full size (one grey pixel per pixel), to
+    // tell "nothing happened" from a small change such as a focus ring, a
+    // few typed letters or a new tab title, which the cells average away.
+    var fine: [UInt8] = []
+
+    func fineChanged(_ o: Thumb, by: Int = 12) -> Int {
+        guard !fine.isEmpty, o.fine.count == fine.count else { return -1 }
+        var n = 0
+        for i in 0..<fine.count where abs(Int(fine[i]) - Int(o.fine[i])) > by { n += 1 }
+        return n
+    }
 
     // make shrinks an image to cols x rows grey cells (each the average of
     // its area), so small things like a blinking caret barely count.
@@ -3390,11 +3401,13 @@ final class Steady {
         }
         let config = SCStreamConfiguration()
         config.sourceRect = CGRect(x: rect.minX - bounds.minX, y: rect.minY - bounds.minY, width: rect.width, height: rect.height)
-        config.width = 192
-        config.height = max(8, Int(192 * rect.height / max(rect.width, 1)))
+        config.width = 384
+        config.height = max(8, Int(384 * rect.height / max(rect.width, 1)))
         config.showsCursor = false
         let img = try await SCScreenshotManager.captureImage(contentFilter: captureFilter(content, display, args), configuration: config)
-        return Thumb.make(img, cols: 48, rows: max(4, Int(48 * rect.height / max(rect.width, 1))))
+        var t = Thumb.make(img, cols: 48, rows: max(4, Int(48 * rect.height / max(rect.width, 1))))
+        t.fine = Thumb.make(img, cols: img.width, rows: img.height).px
+        return t
     }
 }
 
@@ -3437,7 +3450,8 @@ func handleSteady(_ id: Any?, _ cmd: String, _ args: [String: Any]) -> Bool {
                 if now.timeIntervalSince(t0) >= maxWait { break }
                 try? await Task.sleep(nanoseconds: 50_000_000)
             }
-            reply(id, ["ok": true, "changed": base.changed(cur), "total": cur.px.count, "ms": Int(Date().timeIntervalSince(t0) * 1000)])
+            reply(id, ["ok": true, "changed": base.changed(cur), "total": cur.px.count, "fine": base.fineChanged(cur),
+                       "ms": Int(Date().timeIntervalSince(t0) * 1000)])
         }
     case "patch":
         guard let x = num("x"), let y = num("y") else { fail(id, "patch needs x and y"); return true }

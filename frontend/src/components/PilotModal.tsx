@@ -349,15 +349,17 @@ function TestSet({ canRun }: { canRun: boolean }) {
       if (!r.running) api.pilotEvalRuns().then(setRuns).catch(() => {});
     });
   }, []);
-  const start = async () => {
+  const start = async (ids: string[] = []) => {
     setErr("");
     try {
-      await api.runPilotEval([]);
+      await api.runPilotEval(ids);
     } catch (e) {
       setErr(errText(e));
     }
   };
   const shown = live?.running ? live : runs[0];
+  // Tasks that failed in the run shown, to try again after a fix.
+  const failed = shown && !shown.running ? shown.results.filter((r) => !r.passed && r.outcome !== "skipped").map((r) => r.id) : [];
   // Plain text of the run shown, to paste into a note or a bug report.
   const copyResults = async () => {
     if (!shown) return;
@@ -371,7 +373,7 @@ function TestSet({ canRun }: { canRun: boolean }) {
   };
   return (
     <div className="testset">
-      <p className="muted small">{tx("Runs {length} everyday tasks one after another and checks each result, so you can see what Pilot gets right and how long it takes. It works in a folder called Owlbright Test on the Desktop and in notes, reminders and a Mail draft named “Owlbright test”, and removes them afterwards. Nothing is sent. Pilot still asks before risky steps, so stay nearby. It takes about 10 to 30 minutes. The first run asks once per app for permission to control it, to set up tasks and check results.", { length: tasks.length })}</p>
+      <p className="muted small">{tx("Runs {length} everyday tasks one after another and checks each result, so you can see what Pilot gets right and how long it takes. It works in a folder called Owlbright Test in your home folder and in notes, reminders and a Mail draft named “Owlbright test”, and removes them afterwards. Nothing is sent. Pilot still asks before risky steps, so stay nearby. It takes about 10 to 30 minutes. The first run asks once per app for permission to control it, to set up tasks and check results.", { length: tasks.length })}</p>
       {err && <div className="error small">{err}</div>}
       <div className="row">
         {live?.running ? (
@@ -385,6 +387,11 @@ function TestSet({ canRun }: { canRun: boolean }) {
             {shown && (
               <button className="secondary" onClick={() => void copyResults()}>
                 {copied ? tx("Copied") : tx("Copy results")}
+              </button>
+            )}
+            {failed.length > 0 && (
+              <button className="secondary" disabled={!canRun} onClick={() => void start(failed)}>
+                {tx("Run the {n} failed again", { n: failed.length })}
               </button>
             )}
             <button className="primary" disabled={!canRun} onClick={() => void start()}>{tx("Run the test set")}</button>
