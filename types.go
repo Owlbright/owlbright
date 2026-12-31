@@ -346,6 +346,8 @@ type PilotConfig struct {
 	ReadAloud bool `json:"readAloud"`
 	// Recipes are saved tasks you can run again in one click.
 	Recipes []PilotRecipe `json:"recipes"`
+	// Live is Live mode (live.go): off until the user turns it on.
+	Live LiveConfig `json:"live"`
 }
 
 // PilotRecipe is a saved Pilot task.

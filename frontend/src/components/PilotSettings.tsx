@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { cloudCompany, isCLI, isCloud, type PilotConfig, type Settings } from "../types";
-import { api } from "../api";
+import { cloudCompany, isCLI, isCloud, type LiveConfig, type LiveState, type PilotConfig, type Settings } from "../types";
+import { api, onEvent } from "../api";
 
 interface Props {
   settings: Settings;
@@ -138,6 +138,8 @@ export default function PilotSettings({ settings, cfg, onChange }: Props) {
         <span className="muted small">Pilot won't click or type in these apps, even when you ask. Password managers are listed by default.</span>
       </div>
 
+      <LiveSettings live={cfg.live} onChange={(live, commit) => set({ live }, commit)} />
+
       <div className="field-label">Speed and limits</div>
       <div className="row">
         <label className="grow">
@@ -158,5 +160,97 @@ export default function PilotSettings({ settings, cfg, onChange }: Props) {
         <input type="checkbox" checked={cfg.thinking === "on"} onChange={(e) => set({ thinking: e.target.checked ? "on" : "off" })} /> Let the model think before each step (slower)
       </label>
     </div>
+  );
+}
+
+const liveDefaults: LiveConfig = { provider: "", model: "", idleMinutes: 0 };
+
+// Live mode: off by default. It streams the voice and the whole screen to
+// Google or OpenAI, so the warning stays visible next to the switch.
+function LiveSettings({ live, onChange }: { live?: LiveConfig; onChange: (live: LiveConfig, commit: boolean) => void }) {
+  const cfg = { ...liveDefaults, ...live };
+  const provider = cfg.provider === "openai" ? "openai" : "gemini";
+  const company = provider === "openai" ? "OpenAI" : "Google";
+  const [state, setState] = useState<LiveState | null>(null);
+  const [key, setKey] = useState("");
+  const [msg, setMsg] = useState("");
+  const refresh = () => api.liveStatus().then(setState).catch(() => setState(null));
+  useEffect(() => {
+    refresh();
+    return onEvent<LiveState>("live:state", setState);
+  }, [provider]);
+  const set = (patch: Partial<LiveConfig>, commit = true) => onChange({ ...cfg, ...patch }, commit);
+  const saveKey = async () => {
+    try {
+      await api.setLiveKey(provider, key.trim());
+      setKey("");
+      setMsg(key.trim() ? "Saved in the Keychain." : "Removed.");
+      refresh();
+    } catch (e) {
+      setMsg(String(e));
+    }
+  };
+  const toggle = async () => {
+    setMsg("");
+    try {
+      if (state?.on) await api.liveStop();
+      else await api.liveStart();
+    } catch (e) {
+      setMsg(String(e));
+    }
+    refresh();
+  };
+
+  return (
+    <>
+      <div className="field-label">Live mode</div>
+      <p className="muted small">
+        Talk while Pilot watches the screen and works, without waiting for each task to finish. Live mode streams your voice and the whole screen to {company} while it's
+        on. It costs more than normal requests. Turn it on and off with the wave button in the Pilot bar; Esc or saying “stop” turns it off.
+      </p>
+      <div className="row">
+        <label className="grow">
+          Service
+          <select value={provider} onChange={(e) => set({ provider: e.target.value as LiveConfig["provider"], model: "" })}>
+            <option value="gemini">Google Gemini Live</option>
+            <option value="openai">OpenAI Realtime</option>
+          </select>
+        </label>
+        <label className="grow">
+          Model
+          <input value={cfg.model} onChange={(e) => set({ model: e.target.value }, false)} onBlur={() => set({})} placeholder={provider === "openai" ? "gpt-realtime-2.1" : "gemini-live-1"} />
+        </label>
+        <label style={{ width: 150 }}>
+          Off after (minutes idle)
+          <input type="number" min={1} max={120} value={cfg.idleMinutes || 10} onChange={(e) => set({ idleMinutes: Number(e.target.value) || 10 }, false)} onBlur={() => set({})} />
+        </label>
+      </div>
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          saveKey();
+        }}
+      >
+        <input
+          className="grow"
+          type="password"
+          autoComplete="off"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+          placeholder={state?.keySource === "saved" ? "Key saved. Paste a new one to replace it." : state?.keySource === "endpoint" ? `Using the key of your ${company} model` : `${company} API key`}
+        />
+        <button className="secondary" type="submit" disabled={!key.trim() && state?.keySource !== "saved"}>
+          {key.trim() || state?.keySource !== "saved" ? "Save key" : "Remove key"}
+        </button>
+      </form>
+      <div className="row">
+        <button className="secondary" onClick={toggle} disabled={!state?.keySource && !state?.on}>
+          {state?.on ? "Turn Live mode off" : "Turn Live mode on"}
+        </button>
+        {msg && <span className="muted small">{msg}</span>}
+        {!msg && state?.error && <span className="muted small">{state.error}</span>}
+      </div>
+    </>
   );
 }

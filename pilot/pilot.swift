@@ -1540,7 +1540,7 @@ final class Bar: NSObject, NSTextFieldDelegate {
 
     func escape() {
         if asking { answer("stop"); return }
-        if running { emit("stop"); return }
+        if running || liveAudio?.liveOn == true { emit("stop"); return }
         hide()
         emit("dismiss")
     }
@@ -1769,6 +1769,9 @@ func handle(_ req: [String: Any]) {
             }
             reply(id, [:])
         }
+        return
+    case "live.audio.start", "live.audio.stop", "ui.live":
+        handleLive(id, cmd, args)
         return
     case "screenshot":
         screenshot(args) { r in
@@ -2290,6 +2293,9 @@ final class MenuBarItem: NSObject {
         if bar?.asking == true {
             state.title = "Pilot needs you"
             name = "exclamationmark.bubble.fill"
+        } else if liveAudio?.liveOn == true {
+            state.title = "Pilot Live is on"
+            name = "waveform.circle.fill"
         } else if bar?.running == true {
             state.title = "Pilot is working"
             name = "cursorarrow.motionlines"
@@ -2301,7 +2307,7 @@ final class MenuBarItem: NSObject {
         img?.isTemplate = true
         item.button?.image = img
         item.button?.toolTip = state.title
-        stopItem.isEnabled = bar?.running == true
+        stopItem.isEnabled = bar?.running == true || liveAudio?.liveOn == true
     }
 
     @objc func openBar() {
@@ -2357,12 +2363,198 @@ func giveFocusBack() {
 
 // MARK: - Main
 
+// MARK: - Live mode audio
+//
+// Live mode streams the microphone to a realtime model (Gemini Live or
+// OpenAI Realtime) through Owlbright. The audio is converted here to mono
+// 16-bit PCM at the rate the provider wants (16 kHz for Gemini, 24 kHz for
+// OpenAI) and sent as "audio" events in chunks of about 100 ms. A simple
+// energy gate keeps silence off the wire: chunks go out while the user
+// speaks, plus a little before (pre-roll) and after (so the provider's
+// voice detection hears the pause that ends a turn). The microphone is open
+// only while Live mode is on.
+
+final class LiveAudio {
+    var engine: AVAudioEngine?
+    var liveOn = false          // Live mode state shown in the bar and menu bar (main thread)
+    // Audio thread only:
+    var converter: AVAudioConverter?
+    var target: AVAudioFormat?
+    var pending = Data()
+    var preroll: [Data] = []
+    var hangover = 0
+    var noiseFloor: Float = -60
+    var chunkBytes = 3200
+
+    // start opens the microphone at the given output rate. It returns an
+    // error message, or nil when audio is flowing.
+    func start(rate: Int) -> String? {
+        stop()
+        let rate = rate == 24000 ? 24000 : 16000
+        let e = AVAudioEngine()
+        let input = e.inputNode
+        let inFormat = input.outputFormat(forBus: 0)
+        guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else {
+            return "no microphone is available"
+        }
+        guard let out = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Double(rate), channels: 1, interleaved: true),
+              let conv = AVAudioConverter(from: inFormat, to: out) else {
+            return "couldn't set up audio conversion"
+        }
+        target = out
+        converter = conv
+        pending = Data()
+        preroll = []
+        hangover = 0
+        noiseFloor = -60
+        chunkBytes = rate / 10 * 2   // 100 ms of 16-bit mono
+        input.installTap(onBus: 0, bufferSize: 2048, format: inFormat) { [weak self] buf, _ in
+            self?.feed(buf, rate: rate)
+        }
+        e.prepare()
+        do { try e.start() } catch {
+            input.removeTap(onBus: 0)
+            return "couldn't start the microphone: \(error.localizedDescription)"
+        }
+        engine = e
+        return nil
+    }
+
+    func stop() {
+        guard let e = engine else { return }
+        e.inputNode.removeTap(onBus: 0)
+        e.stop()
+        engine = nil
+    }
+
+    // feed converts one microphone buffer and sends whole chunks. Audio thread.
+    func feed(_ buf: AVAudioPCMBuffer, rate: Int) {
+        guard let conv = converter, let target = target else { return }
+        let cap = AVAudioFrameCount(Double(buf.frameLength) * target.sampleRate / buf.format.sampleRate) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) else { return }
+        var given = false
+        var err: NSError?
+        conv.convert(to: out, error: &err) { _, status in
+            if given { status.pointee = .noDataNow; return nil }
+            given = true
+            status.pointee = .haveData
+            return buf
+        }
+        guard err == nil, out.frameLength > 0, let ch = out.int16ChannelData else { return }
+        pending.append(Data(bytes: ch[0], count: Int(out.frameLength) * 2))
+        while pending.count >= chunkBytes {
+            let chunk = pending.prefix(chunkBytes)
+            pending.removeFirst(chunkBytes)
+            gate(Data(chunk), rate: rate)
+        }
+    }
+
+    // gate decides whether a chunk is sent: speech louder than the tracked
+    // noise floor by 12 dB, the 300 ms before it, and 800 ms after it.
+    func gate(_ chunk: Data, rate: Int) {
+        var sum: Double = 0
+        let n = chunk.count / 2
+        chunk.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+            let s = p.bindMemory(to: Int16.self)
+            for i in 0..<n { let v = Double(s[i]) / 32768; sum += v * v }
+        }
+        let db = Float(10 * log10(max(sum / Double(max(n, 1)), 1e-10)))
+        noiseFloor = db < noiseFloor ? noiseFloor + (db - noiseFloor) * 0.3 : noiseFloor + 0.02
+        let speech = db > max(noiseFloor + 12, -55)
+        if speech {
+            for c in preroll { sendChunk(c, rate: rate) }
+            preroll = []
+            sendChunk(chunk, rate: rate)
+            hangover = 8
+        } else if hangover > 0 {
+            hangover -= 1
+            sendChunk(chunk, rate: rate)
+        } else {
+            preroll.append(chunk)
+            if preroll.count > 3 { preroll.removeFirst() }
+        }
+    }
+
+    func sendChunk(_ c: Data, rate: Int) {
+        emit("audio", ["pcm": c.base64EncodedString(), "rate": rate])
+    }
+
+    // setLive shows whether Live mode is on (main thread).
+    func setLive(_ on: Bool) {
+        liveOn = on
+        bar?.refreshLive()
+        menuBar?.refresh()
+        if !on { stop() }
+    }
+}
+
+var liveAudio: LiveAudio! = nil
+
+extension Bar {
+    // installLiveButton adds the Live toggle to the bar's input row, before Go.
+    func installLiveButton() {
+        guard let row = go.superview as? NSStackView, let i = row.arrangedSubviews.firstIndex(of: go) else { return }
+        let b = NSButton(title: "", target: self, action: #selector(liveToggle))
+        b.isBordered = false
+        b.bezelStyle = .regularSquare
+        b.imagePosition = .imageOnly
+        b.symbolConfiguration = .init(pointSize: 15, weight: .medium)
+        b.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Live mode")
+        b.contentTintColor = .secondaryLabelColor
+        b.toolTip = "Live mode: talk while Pilot watches the screen and works (off)"
+        b.identifier = NSUserInterfaceItemIdentifier("live")
+        b.setContentHuggingPriority(.required, for: .horizontal)
+        row.insertArrangedSubview(b, at: i)
+    }
+
+    var liveButton: NSButton? {
+        (go.superview as? NSStackView)?.arrangedSubviews.first { $0.identifier?.rawValue == "live" } as? NSButton
+    }
+
+    func refreshLive() {
+        guard let b = liveButton else { return }
+        let on = liveAudio?.liveOn == true
+        b.image = NSImage(systemSymbolName: on ? "waveform.circle.fill" : "waveform.circle", accessibilityDescription: "Live mode")
+        b.contentTintColor = on ? Owl.ok : .secondaryLabelColor
+        b.toolTip = on ? "Live mode is on: your voice and screen go to the Live model. Click or press Esc to turn it off."
+                       : "Live mode: talk while Pilot watches the screen and works (off)"
+    }
+
+    @objc func liveToggle() { emit("live_toggle") }
+}
+
+// handleLive runs the Live mode commands on the main thread.
+func handleLive(_ id: Any?, _ cmd: String, _ args: [String: Any]) {
+    DispatchQueue.main.async {
+        switch cmd {
+        case "live.audio.start":
+            let rate = (args["rate"] as? NSNumber)?.intValue ?? 16000
+            if let err = liveAudio.start(rate: rate) {
+                fail(id, err)
+                return
+            }
+            reply(id, ["rate": rate])
+        case "live.audio.stop":
+            liveAudio.stop()
+            reply(id, [:])
+        case "ui.live":
+            liveAudio.setLive((args["on"] as? Bool) ?? false)
+            if let t = args["status"] as? String, !t.isEmpty { bar.setStatus(t) }
+            reply(id, [:])
+        default:
+            fail(id, "unknown live command")
+        }
+    }
+}
+
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 bar = Bar()
 overlay = Overlay()
 voice = Voice()
+liveAudio = LiveAudio()
 menuBar = MenuBarItem()
+bar.installLiveButton()
 installHotKeys()
 installMonitors()
 lastOtherApp = NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0 }

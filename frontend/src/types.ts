@@ -368,6 +368,23 @@ export interface PilotConfig {
   neverApps?: string[];
   readAloud?: boolean;
   recipes?: PilotRecipe[];
+  live?: LiveConfig;
+}
+
+// Live mode: a realtime model hears you and sees the screen while it works.
+export interface LiveConfig {
+  provider: "" | "gemini" | "openai";
+  model: string;
+  idleMinutes: number;
+}
+
+export interface LiveState {
+  on: boolean;
+  provider: "gemini" | "openai";
+  model: string;
+  // Where the key comes from: Live's own saved key, an endpoint's key, or none.
+  keySource: "" | "saved" | "endpoint";
+  error: string;
 }
 
 export interface PilotRecipe {
