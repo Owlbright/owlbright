@@ -685,3 +685,23 @@ func TestPilotMCPActAllowed(t *testing.T) {
 		}
 	}
 }
+
+// Quick open runs without the model; in dry run and background mode it must
+// leave opening to the model so the mode's rules apply (seen live: dry run
+// opened TextEdit).
+func TestPilotQuickOpenRespectsMode(t *testing.T) {
+	for _, mode := range []string{modeDryRun, modeBackground} {
+		io := &fakePilotIO{tree: notesTree()}
+		s := &scripted{turns: []modelTurn{call("done", `{"summary":"Planned it"}`)}}
+		g, _ := newTestAgent(t, io, s, PilotConfig{})
+		g.mode = mode
+		opened := false
+		g.openApp = func(string) error { opened = true; return nil }
+		if _, err := g.Run(context.Background(), "open TextEdit", ""); err != nil {
+			t.Fatal(err)
+		}
+		if opened {
+			t.Fatalf("%s: quick open opened the app", mode)
+		}
+	}
+}

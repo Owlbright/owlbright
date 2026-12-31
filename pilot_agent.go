@@ -298,7 +298,9 @@ func quickOpen(task string) (target, rest string, isURL, ok bool) {
 // tryQuickOpen opens the app or site a task starts with, without asking the
 // model. It reports whether the whole task is done and a note for the model.
 func (g *pilotAgent) tryQuickOpen(ctx context.Context, task string) (done bool, note string) {
-	if g.show || g.openApp == nil {
+	// Dry run changes nothing and background mode never brings an app
+	// forward, so neither opens anything here; the model plans it instead.
+	if g.show || g.openApp == nil || g.mode == modeDryRun || g.mode == modeBackground {
 		return false, ""
 	}
 	target, rest, isURL, ok := quickOpen(task)
