@@ -199,7 +199,7 @@ func TestPilotStreamTools(t *testing.T) {
 	})
 	defer srv.Close()
 	c := NewChatService(func(string, any) {})
-	ep := Endpoint{ID: "lm", Kind: "lmstudio", BaseURL: srv.URL}
+	ep := Endpoint{ID: "oa", Kind: "openai", BaseURL: srv.URL}
 	var at []time.Duration
 	start := time.Now()
 	turn, ttft, err := c.streamTools(context.Background(), ep, chatOptions{Model: "m"}, []oaMessage{{Role: "user", Content: "hi"}}, nil, func(oaToolCall) bool {
@@ -702,6 +702,16 @@ func TestPilotQuickOpenRespectsMode(t *testing.T) {
 		}
 		if opened {
 			t.Fatalf("%s: quick open opened the app", mode)
+		}
+	}
+}
+
+func TestPilotStreamLocalOff(t *testing.T) {
+	c := NewChatService(func(string, any) {})
+	for _, k := range []string{"lmstudio", "ollama", "ds4"} {
+		_, _, err := c.streamTools(context.Background(), Endpoint{Kind: k, BaseURL: "http://127.0.0.1:1"}, chatOptions{}, nil, nil, nil)
+		if err != errNoStream {
+			t.Fatalf("%s: %v", k, err)
 		}
 	}
 }
