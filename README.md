@@ -48,7 +48,7 @@ Press **Option + Space**, then say or type what you want done.
 - **Saved workflows:** save a finished task from History, then run it again by name ("run workflow weekly report with week = 12"). Each step finds its button again by name; when the screen has changed, the model takes over from that step.
 - **Remembers preferences** you state, like "always use Apple Mail", and keeps a local timing log of each step (no screen content) that you can copy from History.
 
-How well it does: on one Mac with local models only, Pilot passed 24 of 26 everyday tasks with Qwen4 35B-A3B and 23 of 26 with Holo 3.1 35B-A3B. Every task, the method and how to run it yourself are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
+How well it does: on one Mac, Pilot passed 24 of 27 everyday tasks with Qwen4 35B-A3B and 23 of 27 with Holo 3.1 35B-A3B, both running locally, and all 27 with Claude Opus in the cloud. Every task, the method and how to run it yourself are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 ### Pilot for other agents (MCP)
 
