@@ -865,9 +865,10 @@ func (a *App) liveFrames(ctx context.Context, conn liveConn, h *pilotHelper, sho
 		if err := sleepCtx(ctx, wait); err != nil {
 			return
 		}
-		// TODO(privacy): when hidden or private apps are configured for
-		// Pilot's screenshots, apply the same filter here.
-		raw, err := h.Call(ctx, "screenshot", map[string]any{"maxWidth": liveFrameWidth, "path": shotPath})
+		// Hidden apps and private mode apply to Live frames too.
+		pc := a.GetSettings().Pilot
+		privacy := (&pilotAgent{cfg: pc}).privacyArgs(map[string]any{"maxWidth": liveFrameWidth, "path": shotPath})
+		raw, err := h.Call(ctx, "screenshot", privacy)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
