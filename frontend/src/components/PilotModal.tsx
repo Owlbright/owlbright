@@ -365,7 +365,7 @@ function TestSet({ canRun }: { canRun: boolean }) {
     if (!shown) return;
     const lines = [
       `Owlbright Pilot test set, ${fmtWhen(shown.started)}, model ${shown.model || "unknown"}: ${shown.passed}/${shown.results.filter((x) => x.outcome !== "skipped").length || shown.total} passed`,
-      ...shown.results.map((r) => [r.outcome === "skipped" ? "Skipped" : r.passed ? "Pass" : "Fail", r.name, fmtMs(r.ms), `${r.steps} steps`, (r.note || "").replace(/\s+/g, " ").slice(0, r.passed ? 200 : 700)].join(" | ")),
+      ...shown.results.map((r) => [r.outcome === "skipped" ? "Skipped" : r.passed ? "Pass" : "Fail", r.name, fmtMs(r.ms), `${r.steps} steps`, (r.note || "").replace(/\s+/g, " ").slice(0, r.passed ? 200 : 1500)].join(" | ")),
     ];
     await navigator.clipboard.writeText(lines.join("\n"));
     setCopied(true);

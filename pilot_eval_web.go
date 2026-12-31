@@ -33,9 +33,12 @@ func webEvalTasks() []PilotEvalTask {
 	d := "the Owlbright Test folder in the home folder"
 	return []PilotEvalTask{
 		// A form field whose page keeps its own copy of the value (as React does).
+		// Like a real form it says on the page whether it was sent: with only
+		// the title changing, a model couldn't tell it had worked and kept
+		// clicking Submit.
 		{ID: "web-form", Name: "Fill a web form", needs: "Google Chrome",
 			Task:  "On the page open in Chrome, type Ada Lovelace in the Name field and press Submit",
-			files: map[string]string{"form.html": labHead + `<label>Name <input id=n aria-label="Name"></label> <button id=b>Submit</button><script>let v="";n.addEventListener("input",e=>v=e.target.value);b.onclick=()=>document.title="name:"+v</script>`},
+			files: map[string]string{"form.html": labHead + `<label>Name <input id=n aria-label="Name"></label> <button id=b>Submit</button><p id=ok></p><script>let v="";n.addEventListener("input",e=>v=e.target.value);b.onclick=()=>{document.title="name:"+v;ok.textContent=v?"Thanks, "+v+". Your form was sent.":"Please enter a name."}</script>`},
 			setup: chromeOpen("form.html"), check: chromeTitle("name:Ada Lovelace")},
 		{ID: "web-suggest", Name: "Pick a suggestion", needs: "Google Chrome",
 			Task:  "On the page open in Chrome, type man in the Fruit box and pick Mango from the suggestions",
