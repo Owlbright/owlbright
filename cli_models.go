@@ -94,6 +94,8 @@ func cliSearchDirs() []string {
 		filepath.Join(home, ".bun/bin"),
 		filepath.Join(home, ".volta/bin"),
 		filepath.Join(home, "Library/pnpm"),
+		// The ChatGPT app ships the Codex CLI inside its bundle.
+		"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin",
 	}
 	if m, _ := filepath.Glob(filepath.Join(home, ".nvm/versions/node/*/bin")); len(m) > 0 {
 		dirs = append(dirs, m...)
@@ -459,6 +461,10 @@ func parseToolReply(reply string, tools []ToolDef) (modelTurn, error) {
 	}
 	if len(r.ToolCalls) == 0 {
 		if r.Text == nil {
+			// A bare arguments object: accept it when exactly one tool fits.
+			if def, ok := onlyFittingTool(obj, tools); ok {
+				return modelTurn{Finish: "tool_calls", Calls: []oaToolCall{{ID: "call_0_" + newID(), Type: "function", Function: oaFunction{Name: def.Name, Arguments: obj}}}}, nil
+			}
 			return modelTurn{}, errors.New(`the JSON object had neither "tool_calls" nor "text"`)
 		}
 		return modelTurn{Content: *r.Text, Finish: "stop"}, nil
@@ -477,6 +483,11 @@ func parseToolReply(reply string, tools []ToolDef) (modelTurn, error) {
 			return modelTurn{}, fmt.Errorf("there is no tool named %q", c.Name)
 		}
 		args := strings.TrimSpace(string(c.Arguments))
+		// Arguments may come as a JSON string holding the object.
+		var enc string
+		if strings.HasPrefix(args, `"`) && json.Unmarshal(c.Arguments, &enc) == nil {
+			args = strings.TrimSpace(enc)
+		}
 		if args == "" || args == "null" {
 			args = "{}"
 		}
@@ -486,6 +497,37 @@ func parseToolReply(reply string, tools []ToolDef) (modelTurn, error) {
 		t.Calls = append(t.Calls, oaToolCall{ID: fmt.Sprintf("call_%d_%s", i, newID()), Type: "function", Function: oaFunction{Name: c.Name, Arguments: args}})
 	}
 	return t, nil
+}
+
+// onlyFittingTool finds the single tool whose required arguments are all in
+// obj and whose schema obj passes.
+func onlyFittingTool(obj string, tools []ToolDef) (ToolDef, bool) {
+	var got map[string]any
+	if json.Unmarshal([]byte(obj), &got) != nil || len(got) == 0 {
+		return ToolDef{}, false
+	}
+	var fit []ToolDef
+	for _, t := range tools {
+		var schema struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if json.Unmarshal(t.Parameters, &schema) != nil || len(schema.Properties) == 0 {
+			continue
+		}
+		known := true
+		for k := range got {
+			if _, ok := schema.Properties[k]; !ok {
+				known = false
+			}
+		}
+		if known && checkArgs(t, obj) == nil {
+			fit = append(fit, t)
+		}
+	}
+	if len(fit) != 1 {
+		return ToolDef{}, false
+	}
+	return fit[0], true
 }
 
 // checkArgs checks arguments against the top level of a tool's schema:
@@ -613,7 +655,7 @@ func cliRun(ctx context.Context, ep Endpoint, opt chatOptions, system string, pa
 		model = ""
 	}
 	if ep.Kind == kindCodex {
-		return codexRun(ctx, bin, model, system, parts, onText, onReasoning)
+		return codexRun(ctx, bin, model, system, parts, opt.toolNames, onText, onReasoning)
 	}
 	return claudeCodeRun(ctx, bin, model, opt.Thinking, system, parts, onText, onReasoning)
 }
@@ -1009,8 +1051,76 @@ func cliErr(ctx context.Context, name string, err error, stderr string) error {
 	return fmt.Errorf("%s: %v", name, err)
 }
 
-func codexArgs(model string, images []string, prompt string) []string {
+// codexQuietFlags keep Codex a plain model: no web search, no subagents,
+// no saved memories or rules. Newer CLIs only (0.180 has them), so each is
+// passed only when `codex exec --help` lists it.
+var codexQuietFlags = [][]string{
+	{"--web-search", "disabled"},
+	{"--no-subagents"},
+	{"--no-read-memories"},
+	{"--ignore-rules"},
+}
+
+var codexHelp sync.Map // binary path -> exec --help text
+
+// codexExecHelp is swapped in tests.
+var codexExecHelp = func(bin string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, bin, "exec", "--help").CombinedOutput()
+	return string(out)
+}
+
+// codexHasFlag reports whether `codex exec --help` lists a flag.
+func codexHasFlag(bin, flag string) bool {
+	h, ok := codexHelp.Load(bin)
+	if !ok {
+		h = codexExecHelp(bin)
+		codexHelp.Store(bin, h)
+	}
+	return strings.Contains(h.(string), flag+" ") || strings.Contains(h.(string), flag+"\n")
+}
+
+func codexSupported(bin string) []string {
+	var flags []string
+	for _, f := range codexQuietFlags {
+		if codexHasFlag(bin, f[0]) {
+			flags = append(flags, f...)
+		}
+	}
+	return flags
+}
+
+// codexReplySchema is the tool-call reply format as a strict JSON schema.
+// Strict schemas can't hold free-form objects, so arguments are a JSON
+// string here; parseToolReply accepts both.
+func codexReplySchema(toolNames []string) []byte {
+	b, _ := json.Marshal(map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"tool_calls": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"name":      map[string]any{"type": "string", "enum": toolNames},
+						"arguments": map[string]any{"type": "string", "description": "the arguments as a JSON object, encoded as a string"},
+					},
+					"required":             []string{"name", "arguments"},
+					"additionalProperties": false,
+				},
+			},
+			"text": map[string]any{"type": "string", "description": "an answer without a tool, or empty"},
+		},
+		"required":             []string{"tool_calls", "text"},
+		"additionalProperties": false,
+	})
+	return b
+}
+
+func codexArgs(model string, images []string, prompt string, extra ...string) []string {
 	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"}
+	args = append(args, extra...)
 	if model != "" {
 		args = append(args, "-m", model)
 	}
@@ -1020,7 +1130,7 @@ func codexArgs(model string, images []string, prompt string) []string {
 	return append(args, "--", prompt)
 }
 
-func codexRun(ctx context.Context, bin, model, system string, parts []cliPart, onText, onReasoning func(string)) (cliResult, error) {
+func codexRun(ctx context.Context, bin, model, system string, parts []cliPart, toolNames []string, onText, onReasoning func(string)) (cliResult, error) {
 	dir, err := os.MkdirTemp("", "owlbright-codex-img-")
 	if err != nil {
 		return cliResult{}, err
@@ -1043,7 +1153,17 @@ func codexRun(ctx context.Context, bin, model, system string, parts []cliPart, o
 		text = append(text, p.Text)
 	}
 	prompt := strings.Join(text, "\n\n")
-	p, err := startCLI(bin, codexArgs(model, images, prompt), "")
+	extra := codexSupported(bin)
+	// With tools, hold the reply to the tool-call format (Codex follows a
+	// schema strictly; without it it sometimes sent bare arguments).
+	if len(toolNames) > 0 && codexHasFlag(bin, "--output-schema") {
+		f := filepath.Join(dir, "reply-schema.json")
+		if err := os.WriteFile(f, codexReplySchema(toolNames), 0o600); err != nil {
+			return cliResult{}, err
+		}
+		extra = append(extra, "--output-schema", f)
+	}
+	p, err := startCLI(bin, codexArgs(model, images, prompt, extra...), "")
 	if err != nil {
 		return cliResult{}, err
 	}
@@ -1140,6 +1260,9 @@ var cliRunFunc = cliRun
 
 func cliCompleteTools(ctx context.Context, ep Endpoint, opt chatOptions, msgs []oaMessage, tools []ToolDef) (modelTurn, cliResult, error) {
 	system, parts := cliPrompt(msgs, tools)
+	for _, t := range tools {
+		opt.toolNames = append(opt.toolNames, t.Name)
+	}
 	res, err := cliRunFunc(ctx, ep, opt, system, parts, nil, nil)
 	if err != nil {
 		return modelTurn{}, res, err

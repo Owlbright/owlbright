@@ -52,6 +52,8 @@ func fakeCLI(t *testing.T) string {
 	t.Setenv("FAKE_DIR", dir)
 	old := cliLookPath
 	cliLookPath = func(string) string { return bin }
+	oldHelp := codexExecHelp
+	codexExecHelp = func(string) string { return "" }
 	cliWarm.mu.Lock()
 	oldIdle := cliWarmIdle
 	cliWarmIdle = 5 * time.Second
@@ -59,6 +61,7 @@ func fakeCLI(t *testing.T) string {
 	t.Cleanup(func() {
 		stopWarmCLI()
 		cliLookPath = old
+		codexExecHelp = oldHelp
 		cliWarm.mu.Lock()
 		cliWarmIdle = oldIdle
 		cliWarm.mu.Unlock()
@@ -544,4 +547,74 @@ sys.stdout.buffer.write(b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>IIBBBBB',w
 		panic(fmt.Sprint("png: ", err))
 	}
 	return out
+}
+
+// TestCLICodexLive runs the real codex CLI with the ChatGPT plan this Mac is
+// signed in with, like TestCLIClaudeCodeLive. Only with OWLBRIGHT_LIVE_CLI=1.
+func TestCLICodexLive(t *testing.T) {
+	if os.Getenv("OWLBRIGHT_LIVE_CLI") != "1" {
+		t.Skip("set OWLBRIGHT_LIVE_CLI=1 to call the real codex CLI")
+	}
+	if cliLookPath("codex") == "" {
+		t.Skip("codex not installed")
+	}
+	ep := Endpoint{Kind: kindCodex, Name: "ChatGPT plan"}
+	st := cliStatus(context.Background(), kindCodex)
+	t.Logf("status: %s (%s), flags %v", st.Detail, st.Path, codexSupported(st.Path))
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	start := time.Now()
+	res, err := cliRun(ctx, ep, chatOptions{Thinking: "off"}, "Answer in one word.", []cliPart{{Text: "What color is the sky on a clear day?"}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("text %q, model %s, %v", res.Text, res.Model, time.Since(start))
+	cs := NewChatService(func(string, any) {})
+	msgs := []oaMessage{
+		{Role: "system", Content: "You look at images."},
+		{Role: "user", Content: []any{
+			map[string]any{"type": "text", "text": "Call report_color with the main color of the image."},
+			map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(redPNG())}},
+		}},
+	}
+	tools := []ToolDef{{Name: "report_color", Description: "Report a color name.", Parameters: json.RawMessage(`{"type":"object","properties":{"color":{"type":"string"}},"required":["color"]}`)}}
+	start = time.Now()
+	turn, err := cs.completeTools(ctx, ep, chatOptions{Thinking: "off"}, msgs, tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("tool turn %+v in %v", turn.Calls, time.Since(start))
+	if len(turn.Calls) != 1 || !strings.Contains(strings.ToLower(turn.Calls[0].Function.Arguments), "red") {
+		t.Fatalf("unexpected %+v", turn)
+	}
+}
+
+func TestParseToolReplyLenient(t *testing.T) {
+	tools := []ToolDef{
+		{Name: "report_color", Parameters: json.RawMessage(`{"type":"object","properties":{"color":{"type":"string"}},"required":["color"]}`)},
+		{Name: "click", Parameters: json.RawMessage(`{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}`)},
+	}
+	// Arguments as a JSON string (the Codex reply schema).
+	turn, err := parseToolReply(`{"tool_calls":[{"name":"click","arguments":"{\"id\":4}"}],"text":""}`, tools)
+	if err != nil || len(turn.Calls) != 1 || turn.Calls[0].Function.Arguments != `{"id":4}` {
+		t.Fatalf("string args: %+v %v", turn, err)
+	}
+	// Schema reply with no calls and empty text is a plain answer.
+	turn, err = parseToolReply(`{"tool_calls":[],"text":"Done."}`, tools)
+	if err != nil || turn.Content != "Done." || len(turn.Calls) != 0 {
+		t.Fatalf("text: %+v %v", turn, err)
+	}
+	// Bare arguments that fit exactly one tool.
+	turn, err = parseToolReply(`{"color":"red"}`, tools)
+	if err != nil || len(turn.Calls) != 1 || turn.Calls[0].Function.Name != "report_color" {
+		t.Fatalf("bare: %+v %v", turn, err)
+	}
+	// Bare arguments that fit no tool stay an error.
+	if _, err := parseToolReply(`{"size":3}`, tools); err == nil {
+		t.Fatal("expected an error for arguments that fit no tool")
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(codexReplySchema([]string{"click"}), &schema); err != nil || schema["additionalProperties"] != false {
+		t.Fatalf("schema: %v %v", schema, err)
+	}
 }

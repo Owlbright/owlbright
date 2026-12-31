@@ -177,6 +177,9 @@ type chatOptions struct {
 	MaxTokens     int          // 0: no limit
 	Thinking      string       // "" | on | off
 	Kind          string       // endpoint kind, decides how thinking is set
+	// toolNames are the emulated tools for a CLI model (cli_models.go), so
+	// Codex can be held to the tool-call reply format with a schema.
+	toolNames []string
 	// Before runs first, e.g. to start the model server. status shows a line
 	// of progress in the reply while it waits.
 	Before func(ctx context.Context, status func(string)) error
