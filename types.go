@@ -108,6 +108,9 @@ type APIConfig struct {
 	Token      string `json:"token"`
 	MCPEnabled bool   `json:"mcpEnabled"` // serve /mcp too
 	AllowTools bool   `json:"allowTools"` // let API callers use auto-approved MCP tools
+	// AllowPilot adds Pilot's tools (see and use the screen) to the MCP
+	// server, so other agents can drive this Mac through Pilot's safety rules.
+	AllowPilot bool `json:"allowPilot,omitempty"`
 }
 
 // Prompt is a saved prompt inserted with /name in the message box.
@@ -363,6 +366,16 @@ type PilotConfig struct {
 	Recipes []PilotRecipe `json:"recipes"`
 	// Live is Live mode (live.go): off until the user turns it on.
 	Live LiveConfig `json:"live"`
+	// Mode is how Pilot acts: "" or drive (real mouse and keyboard),
+	// background (accessibility only, never moves the pointer), dryrun
+	// (shows what it would do, does nothing) or guide (points only).
+	Mode string `json:"mode,omitempty"`
+	// Stream runs each tool call as soon as the model has written it,
+	// instead of waiting for the whole reply.
+	Stream bool `json:"stream,omitempty"`
+	// Preferences are lasting things the user told Pilot to remember, like
+	// "use Apple Mail for email". They go into every task's instructions.
+	Preferences []string `json:"preferences,omitempty"`
 }
 
 // PilotRecipe is a saved Pilot task.

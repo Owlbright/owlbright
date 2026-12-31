@@ -1949,7 +1949,7 @@ func handle(_ req: [String: Any]) {
                 reply(id, [:])
                 exit(0)
             default:
-                throw PilotError("unknown command \(cmd)")
+                guard try handleMore(cmd, args, id) else { throw PilotError("unknown command \(cmd)") }
             }
         } catch let e as PilotError {
             fail(id, e.message)
@@ -1958,6 +1958,185 @@ func handle(_ req: [String: Any]) {
         }
     }
 }
+
+// MARK: - More commands: pointer, held keys, drawing, window layout, mode
+
+// handleMore runs the commands added for instant commands, held keys,
+// drawing, arranging windows and Pilot's mode switch. It returns false for
+// unknown commands. Runs on the work queue.
+func handleMore(_ cmd: String, _ args: [String: Any], _ id: Any?) throws -> Bool {
+    func num(_ k: String) -> Double? { (args[k] as? NSNumber)?.doubleValue }
+    switch cmd {
+    case "pointer":
+        let p = CGEvent(source: nil)?.location ?? .zero
+        reply(id, ["x": p.x, "y": p.y])
+    case "keyHold":
+        giveFocusBack()
+        try terminalGuard(args)
+        let ms = max(50, min(Int(num("ms") ?? 500), 5000))
+        try holdKeys((args["keys"] as? String) ?? "", ms: ms)
+        reply(id, [:])
+    case "draw":
+        guard let raw = args["points"] as? [[Any]], raw.count >= 2 else { throw PilotError("draw needs at least two points") }
+        let pts = raw.compactMap { p -> CGPoint? in
+            guard p.count == 2, let x = (p[0] as? NSNumber)?.doubleValue, let y = (p[1] as? NSNumber)?.doubleValue else { return nil }
+            return CGPoint(x: x, y: y)
+        }
+        guard pts.count >= 2 else { throw PilotError("draw needs points as [x, y]") }
+        drawPath(pts)
+        reply(id, [:])
+    case "arrange":
+        reply(id, try arrangeWindow(args))
+    case "ui.mode":
+        let mode = (args["mode"] as? String) ?? ""
+        let name = (args["name"] as? String) ?? "Drive"
+        DispatchQueue.main.async {
+            modeSwitch.set(mode: mode, name: name)
+            reply(id, [:])
+        }
+    default:
+        return false
+    }
+    return true
+}
+
+// holdKeys presses a key combination, holds it, then lets go.
+func holdKeys(_ combo: String, ms: Int) throws {
+    let parts = combo.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+    var flags = CGEventFlags()
+    var key: String? = nil
+    for p in parts {
+        switch p {
+        case "cmd", "command": flags.insert(.maskCommand)
+        case "shift": flags.insert(.maskShift)
+        case "alt", "option", "opt": flags.insert(.maskAlternate)
+        case "ctrl", "control": flags.insert(.maskControl)
+        default: key = p
+        }
+    }
+    guard let k = key else { throw PilotError("unknown key \"\(combo)\"") }
+    var code: Int
+    if k.count == 1, let ch = k.first, let (c, _) = layoutKeys()[ch] {
+        code = Int(c)
+    } else if let c = keyCodes[k] {
+        code = c
+    } else {
+        throw PilotError("unknown key \"\(combo)\"")
+    }
+    let src = CGEventSource(stateID: .hidSystemState)
+    let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code), keyDown: true)
+    down?.flags = flags
+    post(down)
+    // Held keys repeat, like a real keyboard, so games see a held key.
+    let end = Date().addingTimeInterval(Double(ms) / 1000)
+    usleep(300_000)
+    while Date() < end {
+        let rep = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code), keyDown: true)
+        rep?.flags = flags
+        rep?.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        post(rep)
+        usleep(50_000)
+    }
+    let up = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(code), keyDown: false)
+    up?.flags = flags
+    post(up)
+}
+
+// drawPath presses at the first point, drags through the rest and lets go.
+func drawPath(_ pts: [CGPoint]) {
+    glide(to: pts[0])
+    usleep(60_000)
+    post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: pts[0], mouseButton: .left))
+    usleep(80_000)
+    for p in pts.dropFirst() {
+        let a = CGEvent(source: nil)?.location ?? p
+        let dist = hypot(p.x - a.x, p.y - a.y)
+        glide(to: p, type: .leftMouseDragged, steps: max(2, min(Int(dist / 6), 30)), pause: 8_000)
+    }
+    usleep(60_000)
+    post(CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: pts[pts.count - 1], mouseButton: .left))
+}
+
+// arrangeWindow moves an app's main window to fractions of the screen it is on.
+func arrangeWindow(_ args: [String: Any]) throws -> [String: Any] {
+    guard AXIsProcessTrusted() else { throw PilotError("Owlbright Pilot doesn't have Accessibility permission") }
+    func num(_ k: String) -> CGFloat { CGFloat((args[k] as? NSNumber)?.doubleValue ?? 0) }
+    let want = ((args["name"] as? String) ?? "").lowercased()
+    let bid = (args["bundleId"] as? String) ?? ""
+    let app = NSWorkspace.shared.runningApplications.first { a in
+        a.activationPolicy == .regular && ((!bid.isEmpty && a.bundleIdentifier == bid) ||
+            (!want.isEmpty && ((a.localizedName ?? "").lowercased() == want ||
+                (a.bundleURL?.deletingPathExtension().lastPathComponent ?? "").lowercased() == want)))
+    } ?? (want.isEmpty && bid.isEmpty ? frontmostApp() : nil)
+    guard let target = app else { throw PilotError("that app isn't running") }
+    let ax = AXUIElementCreateApplication(target.processIdentifier)
+    var win: AXUIElement? = nil
+    if let w = attr(ax, kAXMainWindowAttribute) { win = (w as! AXUIElement) }
+    if win == nil, let w = attr(ax, kAXFocusedWindowAttribute) { win = (w as! AXUIElement) }
+    if win == nil, let ws = attr(ax, kAXWindowsAttribute) as? [AXUIElement] { win = ws.first }
+    guard let w = win else { throw PilotError("\(target.localizedName ?? "that app") has no window to move") }
+    // The screen the window is on, in Accessibility's top-left coordinates.
+    let mainH = NSScreen.screens.first?.frame.height ?? 0
+    let cur = frameOf(w) ?? .zero
+    let mid = CGPoint(x: cur.midX, y: mainH - cur.midY)
+    var screen: NSScreen? = nil
+    DispatchQueue.main.sync { screen = NSScreen.screens.first { $0.frame.contains(mid) } ?? NSScreen.main }
+    guard let sc = screen else { throw PilotError("no screen") }
+    let vf = sc.visibleFrame
+    let top = mainH - vf.maxY
+    var pos = CGPoint(x: vf.minX + num("x") * vf.width, y: top + num("y") * vf.height)
+    var size = CGSize(width: max(200, num("w") * vf.width), height: max(150, num("h") * vf.height))
+    // Size first, then position, then size again: some apps clamp one by the other.
+    if let v = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, v) }
+    if let v = AXValueCreate(.cgPoint, &pos) { AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, v) }
+    if let v = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, v) }
+    let now = frameOf(w) ?? .zero
+    return ["app": target.localizedName ?? "", "frame": [Int(now.minX), Int(now.minY), Int(now.width), Int(now.height)]]
+}
+
+// ModeSwitch is a small button in Pilot's bar showing the mode; clicking it
+// cycles Drive, Background, Dry run and Guide.
+final class ModeSwitch: NSObject {
+    let button = NSButton(title: "Drive", target: nil, action: nil)
+    var mode = ""
+    let order = ["", "background", "dryrun", "guide"]
+    let names = ["": "Drive", "background": "Background", "dryrun": "Dry run", "guide": "Guide"]
+    var installed = false
+
+    override init() {
+        super.init()
+        button.target = self
+        button.action = #selector(next)
+        button.bezelStyle = .inline
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: 11, weight: .semibold)
+        button.toolTip = "Pilot's mode. Click to switch: Drive uses the mouse and keyboard, Background never moves the pointer, Dry run only shows what it would do, Guide only points."
+        button.setContentHuggingPriority(.required, for: .horizontal)
+    }
+
+    func install() {
+        guard !installed, let b = bar, let row = b.go.superview as? NSStackView else { return }
+        installed = true
+        let at = row.arrangedSubviews.firstIndex(of: b.mic) ?? max(0, row.arrangedSubviews.count - 2)
+        row.insertArrangedSubview(button, at: at)
+    }
+
+    func set(mode: String, name: String) {
+        install()
+        self.mode = mode
+        button.title = name.isEmpty ? (names[mode] ?? "Drive") : name
+        button.contentTintColor = mode.isEmpty ? .secondaryLabelColor : Owl.soft
+    }
+
+    @objc func next() {
+        let i = order.firstIndex(of: mode) ?? 0
+        let m = order[(i + 1) % order.count]
+        set(mode: m, name: names[m] ?? "Drive")
+        emit("mode", ["mode": m])
+    }
+}
+
+var modeSwitch = ModeSwitch()
 
 // MARK: - Menus and scriptable apps
 

@@ -1,6 +1,11 @@
 // In-browser stand-in for the Go backend, used only by `npm run dev` outside
 // Wails. It keeps data in memory and fakes a streamed reply.
-import type { ChatRequest, Conversation, LiveState, MCPServer, MCPServerStatus, PilotEvent, PilotState, Project, ServerStatus, Settings, Stats, ToolCall } from "./types";
+import type { ChatRequest, Conversation, LiveState, MCPServer, MCPServerStatus, PilotConfig, PilotEvent, PilotState, PilotWorkflow, Project, ServerStatus, Settings, Stats, ToolCall } from "./types";
+
+let mockWorkflows: PilotWorkflow[] = [
+  { id: "wf1", name: "Weekly report email", task: "Draft the weekly report email to the team", created: Date.now() - 86400_000, placeholders: ["week"],
+    steps: [{ tool: "mail_draft", args: { to: "team@example.com", subject: "Weekly report, {week}", body: "Hi all, here is the report for {week}." }, desc: "draft an email to team@example.com" }] },
+];
 import { mockExtra } from "./mockExtra";
 
 type Listener = (d: unknown) => void;
@@ -37,7 +42,7 @@ let settings: Settings = {
     { id: "p2", name: "review-code", title: "Review code", body: "Review this code. List bugs first, then risky patterns, then style issues:\n\n" },
     { id: "p3", name: "explain", title: "Explain simply", body: "Explain this in plain language:\n\n" },
   ],
-  api: { enabled: false, port: 8686, token: "owl_example_token_for_the_browser_mock", mcpEnabled: true, allowTools: false },
+  api: { enabled: false, port: 8686, token: "owl_example_token_for_the_browser_mock", mcpEnabled: true, allowTools: false, allowPilot: false },
   systemPrompt: "",
   temperature: 0,
   modelParams: {},
@@ -53,7 +58,7 @@ let settings: Settings = {
   version: 9,
   mediaEnabled: true,
   search: {},
-  pilot: { enabled: true, endpointId: "lmstudio", model: "qwen3.8-27b", maxSteps: 200, screenshots: "auto", askBefore: "risky", thinking: "off", fastModel: "auto", handsFree: true, showMarker: true, readAloud: false, recipes: [], neverApps: ["1Password", "Bitwarden", "Passwords", "Keychain Access"], hiddenApps: ["Messages"], privateApp: "", approvalTimeoutSec: 0, groundModel: "", noWhisperPass: false },
+  pilot: { enabled: true, endpointId: "lmstudio", model: "qwen3.8-27b", maxSteps: 200, screenshots: "auto", askBefore: "risky", thinking: "off", fastModel: "auto", handsFree: true, showMarker: true, readAloud: false, recipes: [], neverApps: ["1Password", "Bitwarden", "Passwords", "Keychain Access"], hiddenApps: ["Messages"], privateApp: "", approvalTimeoutSec: 0, groundModel: "", noWhisperPass: false, mode: "", stream: true, preferences: ["Use Apple Mail for email"] },
   toolsEnabled: true,
   mcpServers: [
     { id: "builtin-web-search", name: "Web search", enabled: true, transport: "stdio", command: "uvx", args: ["duckduckgo-mcp-server"], env: {}, cwd: "", url: "", headers: {}, autoApprove: false, allowedTools: [], disabledTools: [] },
@@ -263,10 +268,42 @@ export async function mockBackend(method: string, args: unknown[]): Promise<unkn
       return structuredClone(settings);
     case "PilotHistory":
       return [
-        { id: "h1", task: "Make a shopping list for tacos in Notes", started: Date.now() - 3600_000, ms: 14200, outcome: "done", result: "Made a note called Taco night with 8 items.", model: "qwen3.8-27b", asked: 0, steps: [{ text: "Open Notes", ms: 400 }, { text: "Make a note “Taco night”", ms: 2100 }] },
+        { id: "h1", task: "Make a shopping list for tacos in Notes", started: Date.now() - 3600_000, ms: 14200, outcome: "done", result: "Made a note called Taco night with 8 items.", model: "qwen3.8-27b", asked: 0, steps: [{ text: "Open Notes", ms: 400 }, { text: "Make a note “Taco night”", ms: 2100 }],
+          actions: [{ tool: "open_app", args: { name: "Notes" }, desc: "open Notes" }, { tool: "new_note", args: { title: "Taco night", body: "Tortillas, beans, salsa" }, desc: "make a note “Taco night”" }],
+          timings: [{ step: 1, observeMs: 120, firstTokenMs: 380, modelMs: 900, firstActionMs: 420, actionDoneMs: 1100, tools: ["open_app"], streamed: true }] },
         { id: "h2", task: "Reply to Dana that Thursday works", started: Date.now() - 86400_000, ms: 31000, outcome: "stopped", result: "Stopped.", model: "qwen3.8-27b", asked: 1, steps: [{ text: "Open Mail", ms: 500 }, { text: "click Reply", ms: 3200 }] },
       ];
     case "ClearPilotHistory":
+      return;
+    case "PilotSetMode":
+      settings = { ...settings, pilot: { ...settings.pilot, mode: String(args[0] ?? "") as PilotConfig["mode"] } };
+      mockEvents.emit("settings:changed", structuredClone(settings));
+      return;
+    case "PilotForget":
+      settings = { ...settings, pilot: { ...settings.pilot, preferences: (settings.pilot.preferences ?? []).filter((p) => p !== args[0]) } };
+      return structuredClone(settings);
+    case "PilotTimings":
+      return "step\tobserve\tfirst token\tmodel\tfirst action\tactions done\ttools\n1\t120 ms\t380 ms\t900 ms\t420 ms\t1100 ms\topen_app (streamed)";
+    case "PilotWorkflows":
+      return structuredClone(mockWorkflows);
+    case "PilotSaveWorkflow": {
+      const wf: PilotWorkflow = { id: "wf" + Date.now(), name: String(args[1]), task: "Make a shopping list for tacos in Notes", created: Date.now(), placeholders: [],
+        steps: [{ tool: "open_app", args: { name: "Notes" }, desc: "open Notes" }, { tool: "new_note", args: { title: "Taco night", body: "Tortillas, beans, salsa" }, desc: "make a note “Taco night”" }] };
+      mockWorkflows = [...mockWorkflows, wf];
+      return structuredClone(wf);
+    }
+    case "PilotUpdateWorkflow": {
+      const wf = args[0] as PilotWorkflow;
+      const ph = new Set<string>();
+      for (const st of wf.steps) for (const m of JSON.stringify(st.args).matchAll(/\{([A-Za-z][\w ]{0,30})\}/g)) ph.add(m[1]);
+      const saved = { ...wf, placeholders: [...ph] };
+      mockWorkflows = mockWorkflows.map((w) => (w.id === wf.id ? saved : w));
+      return structuredClone(saved);
+    }
+    case "PilotDeleteWorkflow":
+      mockWorkflows = mockWorkflows.filter((w) => w.id !== args[0]);
+      return;
+    case "PilotRunWorkflow":
       return;
     case "PilotEvalTasks":
       return [

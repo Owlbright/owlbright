@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PilotConfig, PilotEvalRun, PilotEvalTask, PilotEvent, PilotRecipe, PilotRun, PilotState, Settings } from "../types";
 import { api, errText, newId, onEvent } from "../api";
 import PilotSettings from "./PilotSettings";
+import { RunExtras, Workflows } from "./PilotWorkflows";
 
 interface Props {
   settings: Settings;
@@ -24,7 +25,7 @@ const builtIn: PilotRecipe[] = [
   { id: "b-web", name: "Look it up", task: "In Safari, find the weather in San Francisco this weekend and tell me" },
 ];
 
-type View = "run" | "history" | "settings" | "tests";
+type View = "run" | "history" | "workflows" | "settings" | "tests";
 
 // Pilot: a local vision model uses the apps on this Mac.
 export default function PilotModal({ settings, onSave, onClose }: Props) {
@@ -115,6 +116,7 @@ export default function PilotModal({ settings, onSave, onClose }: Props) {
             [
               ["run", "Run"],
               ["history", "History"],
+              ["workflows", "Workflows"],
               ["settings", "Settings"],
               ...(settings.showAdvanced ? [["tests", "Test set"]] : []),
             ] as [View, string][]
@@ -307,6 +309,8 @@ export default function PilotModal({ settings, onSave, onClose }: Props) {
 
           {view === "history" && <History canRun={canRun} onRun={(t) => void run(t)} onEdit={(t) => { setTask(t); setView("run"); }} />}
 
+          {view === "workflows" && <Workflows canRun={canRun} />}
+
           {view === "settings" && <PilotSettings settings={settings} cfg={cfg} onChange={(next, commit) => void save(next, commit)} />}
 
           {view === "tests" && <TestSet canRun={canRun} />}
@@ -364,6 +368,7 @@ function History({ canRun, onRun, onEdit }: { canRun: boolean; onRun: (task: str
                   Run again
                 </button>
               </div>
+              <RunExtras run={r} />
             </div>
           )}
         </div>

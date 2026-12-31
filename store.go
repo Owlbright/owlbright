@@ -254,7 +254,7 @@ func DefaultSettings() Settings {
 		API:            APIConfig{Port: 8686, MCPEnabled: true},
 		ModelParams:    map[string]Params{},
 		MediaEnabled:   true,
-		Pilot:          normalizePilot(PilotConfig{Enabled: true, HandsFree: true, ShowMarker: true, FastModel: "auto"}),
+		Pilot:          normalizePilot(PilotConfig{Enabled: true, HandsFree: true, ShowMarker: true, FastModel: "auto", Stream: true}),
 		AutoTitle:      true,
 		Voice:          VoiceConfig{WhisperModel: "base", Language: "auto", SayVoice: kokoroDefault},
 		Phone:          PhoneConfig{Port: 8687, Devices: []PairedDevice{}},
@@ -804,6 +804,8 @@ func normalizePilot(p PilotConfig) PilotConfig {
 	if p.Thinking != "on" {
 		p.Thinking = "off"
 	}
+	p.Mode = normalizePilotMode(p.Mode)
+	p.Preferences = cleanPreferences(p.Preferences)
 	return p
 }
 

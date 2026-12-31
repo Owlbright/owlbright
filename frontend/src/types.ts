@@ -297,6 +297,7 @@ export interface APIConfig {
   token: string;
   mcpEnabled: boolean;
   allowTools: boolean;
+  allowPilot?: boolean;
 }
 
 export interface APIStatus {
@@ -380,7 +381,38 @@ export interface PilotConfig {
   privateApp?: string;
   // Turns off the careful whisper pass over spoken tasks.
   noWhisperPass?: boolean;
+  // "" (drive) | background | dryrun | guide
+  mode?: PilotMode;
+  stream?: boolean;
+  preferences?: string[];
   live?: LiveConfig;
+}
+
+export type PilotMode = "" | "background" | "dryrun" | "guide";
+
+export interface PilotTarget {
+  role: string;
+  label: string;
+}
+
+export interface PilotAction {
+  tool: string;
+  args: Record<string, unknown>;
+  target?: PilotTarget;
+  from?: PilotTarget;
+  to?: PilotTarget;
+  app?: string;
+  desc: string;
+  expect?: string;
+}
+
+export interface PilotWorkflow {
+  id: string;
+  name: string;
+  task: string;
+  created: number;
+  steps: PilotAction[];
+  placeholders: string[];
 }
 
 // Live mode: a realtime model hears you and sees the screen while it works.
@@ -415,6 +447,9 @@ export interface PilotRun {
   model: string;
   asked: number;
   steps: { text: string; ms?: number }[];
+  actions?: PilotAction[];
+  timings?: unknown[];
+  mode?: string;
 }
 
 export interface PilotEvalTask {

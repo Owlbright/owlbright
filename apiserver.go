@@ -503,7 +503,7 @@ func (s *APIServer) mcp(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		finish(map[string]any{})
 	case "tools/list":
-		res := map[string]any{"tools": mcpTools()}
+		res := map[string]any{"tools": append(mcpTools(), s.pilotTools()...)}
 		if modern {
 			res["ttlMs"] = 0
 			res["cacheScope"] = "private"
@@ -512,6 +512,10 @@ func (s *APIServer) mcp(w http.ResponseWriter, r *http.Request) {
 	case "tools/call":
 		name, _ := params["name"].(string)
 		args, _ := params["arguments"].(map[string]any)
+		if res, ok := s.callPilotTool(r.Context(), name, args); ok {
+			finish(res)
+			return
+		}
 		text, isErr := s.runMCPTool(r.Context(), name, args)
 		finish(map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "isError": isErr})
 	default:

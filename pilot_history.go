@@ -22,6 +22,11 @@ type PilotRun struct {
 	Model   string         `json:"model"`
 	Asked   int            `json:"asked"` // approvals asked for
 	Steps   []PilotRunStep `json:"steps"`
+	// Actions are the actions that worked, for saving as a workflow.
+	Actions []PilotAction `json:"actions,omitempty"`
+	// Timings are each step's times, for the Copy timings button.
+	Timings []PilotClock `json:"timings,omitempty"`
+	Mode    string       `json:"mode,omitempty"`
 }
 
 type PilotRunStep struct {
