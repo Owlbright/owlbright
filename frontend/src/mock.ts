@@ -224,6 +224,10 @@ export async function mockBackend(method: string, args: unknown[]): Promise<unkn
       return "0.1.0";
     case "CheckForUpdate":
       return { current: "0.1.0", latest: "0.2.0", available: true, url: "https://github.com/Owlbright/owlbright/releases/tag/v0.2.0", command: "brew upgrade --cask owlbright" };
+    case "CLIModelStatus":
+      return args[0] === "codex"
+        ? { kind: "codex", installed: false, path: "", signedIn: false, checked: false, detail: "Not installed.", install: "npm install -g @openai/codex", signIn: "codex login" }
+        : { kind: "claude-code", installed: true, path: "/Users/you/.local/bin/claude", signedIn: true, checked: true, detail: "Signed in with a Claude plan.", install: "curl -fsSL https://claude.ai/install.sh | bash", signIn: "claude  (then type /login)" };
     case "Edition":
       return { video: true, duckDuckGo: true };
     case "Voices":

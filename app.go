@@ -115,6 +115,7 @@ func (a *App) shutdown(ctx context.Context) {
 	a.closeKokoro()
 	a.CancelRecording()
 	a.closePilot()
+	stopWarmCLI()
 	var wg sync.WaitGroup
 	if a.mcp != nil {
 		wg.Add(1)
@@ -407,7 +408,7 @@ func (a *App) GenerateTitle(endpointID, model, question, answer string) (string,
 		if s := a.server.Status().State; s != "ready" && s != "external" {
 			return "", errors.New("model not loaded")
 		}
-	} else if !reachable(ep) {
+	} else if !isCLIModel(ep) && !reachable(ep) {
 		return "", errors.New("model server not running")
 	}
 	if model == "" {

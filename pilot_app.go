@@ -1004,7 +1004,9 @@ func (a *App) runPilot(ctx context.Context, cfg PilotConfig, task, earlier strin
 		a.pilotLog(PilotEvent{Kind: "error", Text: err.Error() + "."})
 		return
 	}
-	if isCloud(ep) {
+	if isCLIModel(ep) {
+		a.pilotLog(PilotEvent{Kind: "status", Text: "Heads up: " + ep.Name + " runs in the cloud, so what Pilot sees on your screen is sent there and counts toward your own plan."})
+	} else if isCloud(ep) {
 		a.pilotLog(PilotEvent{Kind: "status", Text: "Heads up: " + ep.Name + " runs in the cloud, so what Pilot sees on your screen is sent there and billed to your API account."})
 	} else if !isLocalEndpoint(ep) {
 		a.pilotLog(PilotEvent{Kind: "status", Text: "Heads up: " + ep.Name + " isn't on this Mac, so what's on your screen is sent to it."})

@@ -13,10 +13,11 @@ type Endpoint struct {
 	// ContextTokens is the model's context window. For the managed ds4 server
 	// the server's --ctx value is used instead.
 	ContextTokens int `json:"contextTokens"`
-	// Kind is ds4 | lmstudio | ollama | openai | anthropic. It decides how the
+	// Kind is ds4 | lmstudio | ollama | openai | anthropic | claude-code | codex. It decides how the
 	// app starts the server, lists loaded models and turns thinking off.
 	// anthropic is Claude through the Messages API; openai covers OpenAI's
-	// own API and any OpenAI-style server.
+	// own API and any OpenAI-style server. claude-code and codex run the
+	// user's own CLI, signed in with their plan (cli_models.go).
 	Kind string `json:"kind"`
 	// KeyInKeychain is set when APIKey is kept in the macOS Keychain rather
 	// than in settings.json. The app fills APIKey in from there on launch.

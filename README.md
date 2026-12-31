@@ -47,7 +47,7 @@ Press **Option + Space**, then say or type what you want done.
 | | |
 |---|---|
 | **Local models** | LM Studio, Ollama, the ds4 server (DeepSeek V4 Flash) or any OpenAI-style server. Owlbright finds what is installed and picks a sensible default. |
-| **Cloud models** | Claude (official Anthropic SDK) and OpenAI, with keys kept in the macOS Keychain. |
+| **Cloud models** | Claude (official Anthropic SDK) and OpenAI, with keys kept in the macOS Keychain, or your own Claude or ChatGPT plan through the Claude Code or Codex command line tool you have signed in to. |
 | **Chat** | Markdown, code with copy buttons, file and image attachments, projects with instructions, edit and retry with every version kept, compare two models side by side. |
 | **Tools** | MCP servers (local or remote), web search and page fetching, chat with your folders, sandboxed code runs, scheduled prompts, local image generation. |
 | **Voice** | Speech input with whisper.cpp or Apple's on-device recognition, and natural read-aloud with Kokoro. |
