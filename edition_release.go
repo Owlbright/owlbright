@@ -2,13 +2,14 @@
 
 package main
 
-// The release (paid) build leaves out parts whose terms don't allow selling
-// them as they are: the LTX-2 video model (its licence forbids products that
-// compete with Lightricks without a commercial licence) and DuckDuckGo search
-// (it reads DuckDuckGo's results page, which their terms don't allow for
-// automated use). Web search goes through Brave's API with the user's key.
-// See docs/LICENSES.md. Build with `-tags release` (scripts/notarize.sh does).
+// The release build (Homebrew and paid builds) leaves out the LTX-2 video
+// model: its licence forbids products that compete with Lightricks without a
+// commercial licence. It keeps the built-in DuckDuckGo search, like other
+// local AI apps, so web search works without a key; with a Brave Search key
+// set, Brave is used instead. DuckDuckGo has no official search API and limits
+// automated requests, so this stays a known risk (docs/LICENSES.md).
+// Build with `-tags release` (scripts/release.sh and scripts/notarize.sh do).
 const (
 	videoEdition = false
-	ddgEdition   = false
+	ddgEdition   = true
 )

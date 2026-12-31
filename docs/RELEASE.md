@@ -73,7 +73,7 @@ Homebrew delivers updates (`brew upgrade --cask owlbright`), and the app's daily
 | mflux, ltx-2-mlx (code) | MIT | Yes |
 | Z-Image, FLUX.2 Klein 4B | Apache 2.0 | Yes, keep the notices |
 | LTX-2 model weights | LTX-2 licence | Needs a paid licence for resale or competing products. Build with `-tags novideo` to remove the video tool until that's settled |
-| Web search tool (DuckDuckGo scraping) | DuckDuckGo terms | Risky in a paid product. Replace it with a search API you pay for, or make it opt-in with the user's own key |
+| Web search tool (DuckDuckGo scraping) | DuckDuckGo terms | Kept in every build (30 Dec 2026), as other local AI apps do. Brave with the user's own key replaces it when set. Revisit if DuckDuckGo objects or blocks it |
 
 
 Add a licences screen (Settings > Data, or an About window) listing these notices before the first paid release.
