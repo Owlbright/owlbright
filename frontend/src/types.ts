@@ -271,6 +271,7 @@ export interface APIConfig {
   token: string;
   mcpEnabled: boolean;
   allowTools: boolean;
+  allowPilot?: boolean;
 }
 
 export interface APIStatus {
@@ -343,6 +344,37 @@ export interface PilotConfig {
   neverApps?: string[];
   readAloud?: boolean;
   recipes?: PilotRecipe[];
+  // "" (drive) | background | dryrun | guide
+  mode?: PilotMode;
+  stream?: boolean;
+  preferences?: string[];
+}
+
+export type PilotMode = "" | "background" | "dryrun" | "guide";
+
+export interface PilotTarget {
+  role: string;
+  label: string;
+}
+
+export interface PilotAction {
+  tool: string;
+  args: Record<string, unknown>;
+  target?: PilotTarget;
+  from?: PilotTarget;
+  to?: PilotTarget;
+  app?: string;
+  desc: string;
+  expect?: string;
+}
+
+export interface PilotWorkflow {
+  id: string;
+  name: string;
+  task: string;
+  created: number;
+  steps: PilotAction[];
+  placeholders: string[];
 }
 
 export interface PilotRecipe {
@@ -361,6 +393,9 @@ export interface PilotRun {
   model: string;
   asked: number;
   steps: { text: string; ms?: number }[];
+  actions?: PilotAction[];
+  timings?: unknown[];
+  mode?: string;
 }
 
 export interface PilotEvalTask {

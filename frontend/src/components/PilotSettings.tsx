@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { isCloud, type PilotConfig, type Settings } from "../types";
+import { isCloud, type PilotConfig, type PilotMode, type Settings } from "../types";
 import { api } from "../api";
 
 interface Props {
@@ -29,6 +29,17 @@ export default function PilotSettings({ settings, cfg, onChange }: Props) {
     <div className="pilot-settings">
       <label className="check">
         <input type="checkbox" checked={cfg.enabled} onChange={(e) => set({ enabled: e.target.checked })} /> Turn on Pilot
+      </label>
+
+      <label>
+        Mode
+        <select value={cfg.mode ?? ""} onChange={(e) => set({ mode: e.target.value as PilotMode })}>
+          <option value="">Drive: uses the mouse and keyboard like you would</option>
+          <option value="background">Background: never moves the pointer, keeps going while you work</option>
+          <option value="dryrun">Dry run: shows what it would do, changes nothing</option>
+          <option value="guide">Guide: points at things, you do the clicking</option>
+        </select>
+        <span className="muted small">You can also switch from the button in Pilot's bar, or say “background mode”.</span>
       </label>
 
       <div className="field-label">Model</div>
@@ -99,6 +110,22 @@ export default function PilotSettings({ settings, cfg, onChange }: Props) {
         <input type="checkbox" checked={cfg.showMarker} onChange={(e) => set({ showMarker: e.target.checked })} /> Show where Pilot is about to click
       </label>
 
+      <div>
+        <div className="field-label">Remembered preferences</div>
+        <div className="chips">
+          {(cfg.preferences ?? []).map((p) => (
+            <span className="chip" key={p}>
+              {p}
+              <button aria-label={`Forget ${p}`} onClick={() => set({ preferences: (cfg.preferences ?? []).filter((x) => x !== p) })}>
+                ×
+              </button>
+            </span>
+          ))}
+          {(cfg.preferences ?? []).length === 0 && <span className="muted small">Nothing yet.</span>}
+        </div>
+        <span className="muted small">When you tell Pilot something lasting, like “always use Apple Mail for email”, it remembers it here and follows it in every task.</span>
+      </div>
+
       <div className="field-label">Safety</div>
       <label>
         Ask before
@@ -139,6 +166,9 @@ export default function PilotSettings({ settings, cfg, onChange }: Props) {
       </div>
 
       <div className="field-label">Speed and limits</div>
+      <label className="check">
+        <input type="checkbox" checked={!!cfg.stream} onChange={(e) => set({ stream: e.target.checked })} /> Act while the model is still writing (faster)
+      </label>
       <div className="row">
         <label className="grow">
           Screenshots

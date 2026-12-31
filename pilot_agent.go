@@ -133,6 +133,8 @@ type pilotAgent struct {
 	lastModelMs int64
 	screenSig   string
 	lastDesc    string
+
+	pilotExtras
 }
 
 const pilotSystem = `You are Pilot, an assistant that uses apps on the user's Mac to finish a task for them.
@@ -191,8 +193,8 @@ func pilotToolDefs() []ToolDef {
 			Parameters: pilotObj(`"id":{"type":"integer","description":"Element number"}`, "id")},
 		{Name: "type_text", Description: "Type text. With id, replaces the text in that field. Without id, types where the cursor is. Set submit to press Return afterwards.",
 			Parameters: pilotObj(`"text":{"type":"string"},"id":{"type":"integer","description":"Field number (optional)"},"submit":{"type":"boolean"}`, "text")},
-		{Name: "press_key", Description: "Press a key or shortcut, e.g. return, escape, tab, down, cmd+n, cmd+shift+t.",
-			Parameters: pilotObj(`"keys":{"type":"string"}`, "keys")},
+		{Name: "press_key", Description: "Press a key or shortcut, e.g. return, escape, tab, down, cmd+n, cmd+shift+t. Set hold_ms to hold it down (games, long presses), up to 5000.",
+			Parameters: pilotObj(`"keys":{"type":"string"},"hold_ms":{"type":"integer","description":"Hold the keys down this long, optional"}`, "keys")},
 		{Name: "click_at", Description: "Click a point on the screenshot, on a 0 to 1000 grid. Only for things that aren't in the element list.",
 			Parameters: pilotObj(`"x":{"type":"number"},"y":{"type":"number"},"double":{"type":"boolean"},"right":{"type":"boolean"}`, "x", "y")},
 		{Name: "scroll", Description: "Scroll the window, or the area around an element.",
@@ -211,6 +213,7 @@ func pilotToolDefs() []ToolDef {
 			Parameters: pilotObj(`"title":{"type":"string"},"notes":{"type":"string"}`, "title")},
 	}
 	defs = append(defs, pilotMoreToolDefs()...)
+	defs = append(defs, pilotCoreToolDefs()...)
 	defs = append(defs, []ToolDef{
 		{Name: "look", Description: "Take a screenshot next turn, when the element list isn't enough to understand the screen.",
 			Parameters: pilotObj(``)},
@@ -353,7 +356,7 @@ func (g *pilotAgent) waitForFront(ctx context.Context, before string) {
 }
 
 func (g *pilotAgent) userBusy() bool {
-	if g.lastActive == nil {
+	if g.lastActive == nil || !g.watchesUser() {
 		return false
 	}
 	return time.Since(g.lastActive()) < g.quiet
@@ -386,9 +389,15 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 		g.io = &terminalGate{inner: g.io, g: g}
 	}
 	tools, system := pilotAllTools(g.extra), pilotSystem
+	if g.remember == nil {
+		tools = withoutTool(tools, "remember")
+	}
 	if g.show {
 		tools, system = pilotShowToolDefs(), pilotShowSystem
+	} else {
+		system += modeNote(g.mode)
 	}
+	system += prefsNote(g.prefs)
 	msgs := []oaMessage{{Role: "system", Content: strp(system)}}
 	// The element list is usually enough; screenshots are taken when it isn't.
 	g.wantShot = g.cfg.Screenshots == "always"
@@ -397,6 +406,9 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 	limit := g.cfg.MaxSteps
 	started, lastCheckIn := time.Now(), time.Now()
 	prevSig, noProgress, acted := "", 0, false
+	if sum, ok, err := g.tryInstant(ctx, task); ok {
+		return sum, err
+	}
 	if done, note := g.tryQuickOpen(ctx, task); done {
 		return "Opened it.", nil
 	} else {
@@ -428,6 +440,7 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 		if err := g.waitForQuiet(ctx); err != nil {
 			return "", errPilotStopped
 		}
+		obsStart := time.Now()
 		obs, err := g.observe(ctx)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -436,6 +449,7 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 			return "", err
 		}
 		g.obsTime = time.Now()
+		clk := PilotClock{Step: step, ObserveMs: g.obsTime.Sub(obsStart).Milliseconds()}
 		// Progress check: did the last actions change the screen?
 		if acted {
 			if g.screenSig == prevSig {
@@ -491,28 +505,136 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 		if g.strongN > 0 {
 			g.strongN--
 		}
+		maxCalls := 4
+		if g.show {
+			maxCalls = 1
+		}
+		type ran struct {
+			call   oaToolCall
+			result string
+		}
+		var (
+			done             []ran
+			halt, summary    string
+			finished, retake bool
+			fatal            error
+		)
 		t0 := time.Now()
-		turn, err := g.model(ctx, msgs, tools, strong)
+		// runOne runs one call as soon as it is known (while the model is
+		// still writing, when streamed). It returns false to drop the rest.
+		runOne := func(call oaToolCall) bool {
+			if fatal != nil || finished || retake || len(done) >= maxCalls {
+				return false
+			}
+			if call.ID == "" {
+				call.ID = fmt.Sprintf("call_%s_%d", newID(), len(done))
+			}
+			call.Type = "function"
+			if strings.TrimSpace(call.Function.Arguments) == "" {
+				call.Function.Arguments = "{}"
+			}
+			if halt != "" {
+				done = append(done, ran{call, "Not done: " + halt})
+				return false
+			}
+			// If the user took over or said something while the model was
+			// thinking, its plan is out of date: look again.
+			if len(done) == 0 && ((g.watchesUser() && g.lastActive != nil && g.lastActive().After(g.obsTime)) || g.hasInbox()) {
+				retake = true
+				return false
+			}
+			if g.userBusy() || g.hasInbox() {
+				halt = "the user stepped in, so look at the screen again first."
+				done = append(done, ran{call, "Not done: " + halt})
+				return false
+			}
+			if pilotActions[call.Function.Name] && g.mode != modeDryRun {
+				acted = true
+			}
+			if clk.ActionMs == 0 {
+				clk.ActionMs = time.Since(t0).Milliseconds()
+			}
+			clk.Tools = append(clk.Tools, call.Function.Name)
+			result, fin, sum, ok, err := g.act(ctx, step, call)
+			clk.DoneMs = time.Since(t0).Milliseconds()
+			if err != nil {
+				fatal = err
+				return false
+			}
+			if fin {
+				finished, summary = true, sum
+				return false
+			}
+			if ok && pilotActions[call.Function.Name] {
+				g.actCount++
+			}
+			done = append(done, ran{call, result})
+			if !ok {
+				halt = "an earlier action in this turn didn't go as planned."
+				g.strongN = 2
+				return false
+			}
+			if call.Function.Name == "look" {
+				halt = "you asked to look at the screen first."
+				return false
+			}
+			return true
+		}
+		var turn modelTurn
+		streamed := false
+		if g.stream != nil && g.cfg.Stream {
+			var ttft time.Duration
+			turn, ttft, err = g.stream(ctx, msgs, tools, strong, runOne)
+			clk.FirstMs = ttft.Milliseconds()
+			if err == nil || ctx.Err() != nil || len(done) > 0 || finished || fatal != nil || retake {
+				streamed = true
+			}
+		}
+		if !streamed {
+			turn, err = g.model(ctx, msgs, tools, strong)
+		}
+		clk.Streamed = streamed
 		g.lastModelMs = time.Since(t0).Milliseconds()
-		if err != nil {
+		if clk.ModelMs == 0 {
+			clk.ModelMs = g.lastModelMs
+		}
+		if err != nil && (len(done) == 0 && !finished && fatal == nil || ctx.Err() != nil) {
 			if ctx.Err() != nil {
 				return "", errPilotStopped
 			}
 			return "", pilotModelError(err)
 		}
-		// If the user took over or said something while the model was
-		// thinking, its plan is out of date: look again.
-		if (g.lastActive != nil && g.lastActive().After(g.obsTime)) || g.hasInbox() {
+		calls := allCalls(turn, maxCalls)
+		if !streamed || err == nil {
+			ranIDs := map[string]bool{}
+			for _, r := range done {
+				ranIDs[r.call.ID] = true
+			}
+			for _, c := range calls {
+				if c.ID != "" && ranIDs[c.ID] {
+					continue
+				}
+				if !runOne(c) && (fatal != nil || finished || retake) {
+					break
+				}
+			}
+		}
+		if g.stepClock != nil && (len(done) > 0 || finished) {
+			g.stepClock(clk)
+		}
+		if fatal != nil {
+			return "", fatal
+		}
+		if finished {
+			return g.dryRunSummary(summary), nil
+		}
+		if retake {
 			msgs = msgs[:len(msgs)-1]
 			g.fullSig = ""
 			step--
 			continue
 		}
-		calls := allCalls(turn, 4)
-		if g.show && len(calls) > 1 {
-			calls = calls[:1]
-		}
-		if len(calls) == 0 {
+		if len(done) == 0 {
 			text := strings.TrimSpace(stripThink(turn.Content))
 			nudges++
 			g.strongN = max(g.strongN, 1)
@@ -529,45 +651,19 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 			continue
 		}
 		nudges = 0
-		for i := range calls {
-			if calls[i].ID == "" {
-				calls[i].ID = fmt.Sprintf("call_%s_%d", newID(), i)
-			}
-			calls[i].Type = "function"
+		asked := make([]oaToolCall, 0, len(done))
+		for _, r := range done {
+			asked = append(asked, r.call)
 		}
-		msgs = append(msgs, oaMessage{Role: "assistant", Content: nil, ToolCalls: calls})
-		halt := ""
-		for _, call := range calls {
-			if halt != "" {
-				msgs = append(msgs, oaMessage{Role: "tool", ToolCallID: call.ID, Content: strp("Not done: " + halt)})
-				continue
-			}
-			if g.userBusy() || g.hasInbox() {
-				halt = "the user stepped in, so look at the screen again first."
-				msgs = append(msgs, oaMessage{Role: "tool", ToolCallID: call.ID, Content: strp("Not done: " + halt)})
-				continue
-			}
-			if pilotActions[call.Function.Name] {
-				acted = true
-			}
-			result, finished, summary, ok, err := g.act(ctx, step, call)
-			if err != nil {
-				return "", err
-			}
-			if finished {
-				return summary, nil
-			}
-			msgs = append(msgs, oaMessage{Role: "tool", ToolCallID: call.ID, Content: strp(result)})
-			if !ok {
-				halt = "an earlier action in this turn didn't go as planned."
-				g.strongN = 2
-			}
+		msgs = append(msgs, oaMessage{Role: "assistant", Content: nil, ToolCalls: asked})
+		for _, r := range done {
+			msgs = append(msgs, oaMessage{Role: "tool", ToolCallID: r.call.ID, Content: strp(r.result)})
 		}
 	}
 }
 
 // pilotActions are the tools that change something on screen.
-var pilotActions = map[string]bool{"click": true, "type_text": true, "press_key": true, "click_at": true, "scroll": true, "open_app": true, "open_url": true, "open_folder": true, "open_file": true, "save_file": true, "rename_file": true, "duplicate_file": true, "append_note": true, "drag": true, "hover": true, "paste_table": true, "paste_text": true}
+var pilotActions = map[string]bool{"click": true, "type_text": true, "press_key": true, "click_at": true, "scroll": true, "open_app": true, "open_url": true, "open_folder": true, "open_file": true, "save_file": true, "rename_file": true, "duplicate_file": true, "append_note": true, "drag": true, "hover": true, "paste_table": true, "paste_text": true, "draw": true, "arrange_window": true}
 
 var (
 	keepGoingRe = regexp.MustCompile(`(?i)^\s*(yes|yeah|yep|sure|ok|okay|keep going|continue|go on|carry on|try again|go ahead)\b`)
@@ -1023,6 +1119,7 @@ type pilotArgs struct {
 	Y1        float64     `json:"y1"`
 	X2        float64     `json:"x2"`
 	Y2        float64     `json:"y2"`
+	pilotArgsMore
 }
 
 // act runs one call. It returns the text the model sees and whether the
@@ -1047,7 +1144,15 @@ func (g *pilotAgent) act(ctx context.Context, step int, call oaToolCall) (string
 
 	switch name {
 	case "done":
+		if g.finalCheck && !g.finalDone && g.actCount > 3 && !g.show && g.mode != modeDryRun {
+			// Before ending a longer task, one more look to be sure.
+			g.finalDone = true
+			g.wantShot = g.cfg.Screenshots != "never"
+			return "Before finishing, check the screen once more. If the task is really finished, call done again with your summary; if not, keep going.", false, "", true, nil
+		}
 		return "", true, strings.TrimSpace(a.Summary), true, nil
+	case "remember", "watch":
+		return g.actCore(ctx, step, name, a)
 	case "look":
 		g.wantShot = true
 		return "OK, a screenshot comes next.", false, "", true, nil
@@ -1081,6 +1186,10 @@ func (g *pilotAgent) act(ctx context.Context, step int, call oaToolCall) (string
 	if g.show {
 		return "In show-me mode you only point; the user does the actions.", false, "", false, nil
 	}
+	if r := g.modeRefusal(ctx, name, a); r != "" {
+		g.emit("status", r, step, name)
+		return r, false, "", false, nil
+	}
 
 	// Inside a Save dialog, the model clicked and typed in loops (its fields
 	// have no labels on macOS 27): send it to save_file. Cancel still works.
@@ -1096,6 +1205,9 @@ func (g *pilotAgent) act(ctx context.Context, step int, call oaToolCall) (string
 	if refusal := g.neverRefusal(name, a); refusal != "" {
 		g.emit("status", refusal, step, name)
 		return refusal + " Tell the user, and call done unless the task can be finished in another app.", false, "", false, nil
+	}
+	if g.mode == modeDryRun && g.acting(name) {
+		return g.dryRun(ctx, name, a, desc), false, "", true, nil
 	}
 
 	// Changing cells in one of the user's own spreadsheets asks once per
@@ -1190,6 +1302,9 @@ func (g *pilotAgent) act(ctx context.Context, step int, call oaToolCall) (string
 	}
 	if errors.Is(err, errPilotStopped) {
 		return "", false, "", false, errPilotStopped
+	}
+	if err == nil {
+		g.recordAction(name, a, call.Function.Arguments)
 	}
 	if err != nil {
 		g.wantShot = g.cfg.Screenshots != "never"
@@ -1328,6 +1443,9 @@ func (g *pilotAgent) secureRefusal(name string, a pilotArgs) string {
 
 // describe turns a call into a short sentence for the log and approvals.
 func (g *pilotAgent) describe(name string, a pilotArgs) string {
+	if d := g.describeCore(name, a); d != "" {
+		return d
+	}
 	target := func() string {
 		if a.ID == nil {
 			return ""
@@ -1478,7 +1596,7 @@ func (g *pilotAgent) needsApproval(name string, a pilotArgs) bool {
 	}
 	// Mail, messaging and banking: ask before every click and keystroke.
 	switch name {
-	case "click", "click_at", "type_text", "press_key", "menu_pick", "drag", "paste_table", "paste_text":
+	case "click", "click_at", "type_text", "press_key", "menu_pick", "drag", "draw", "paste_table", "paste_text":
 		if g.sensitive() {
 			return true
 		}
@@ -1684,7 +1802,7 @@ func (g *pilotAgent) do(ctx context.Context, name string, a pilotArgs) (string, 
 		// An accessibility press doesn't put the cursor in a text field in
 		// every app (Safari's address bar ignores it), so fields get a real
 		// click at their center.
-		if n, ok := g.node(id); ok && textInputRoles[n.Role] {
+		if n, ok := g.node(id); ok && textInputRoles[n.Role] && g.mode != modeBackground {
 			if x, y, perr := g.pointOf(a.ID, 0, 0); perr == nil {
 				_, err = g.io.Call(ctx, "click", map[string]any{"x": x, "y": y})
 				return "", err
@@ -1706,7 +1824,7 @@ func (g *pilotAgent) do(ctx context.Context, name string, a pilotArgs) (string, 
 			}
 			_ = sleepCtx(ctx, 100*time.Millisecond)
 		}
-		if a.ID != nil && !grid && webLikeApp(g.frontBundle()) {
+		if a.ID != nil && !grid && webLikeApp(g.frontBundle()) && g.mode != modeBackground {
 			// Web pages (React and others) ignore a value set from outside:
 			// the form still thinks the field is empty. Click, select what's
 			// there and type like a person.
@@ -1752,6 +1870,9 @@ func (g *pilotAgent) do(ctx context.Context, name string, a pilotArgs) (string, 
 		}
 		if strings.TrimSpace(string(a.Keys)) == "" {
 			return "", errors.New("say which key")
+		}
+		if a.HoldMs > 0 {
+			return g.holdKeys(ctx, a)
 		}
 		_, err := g.io.Call(ctx, "key", map[string]any{"keys": string(a.Keys)})
 		if k := normalizeKeys(string(a.Keys)); err == nil && (k == "cmd+s" || k == "cmd+shift+s" || k == "shift+cmd+s") {
@@ -1886,6 +2007,9 @@ func (g *pilotAgent) do(ctx context.Context, name string, a pilotArgs) (string, 
 		}
 		return "Added the reminder \"" + clipText(a.Title, 60) + "\".", nil
 	}
+	if out, handled, err := g.doCore(ctx, name, a); handled {
+		return out, err
+	}
 	if out, handled, err := g.doMore(ctx, name, a); handled {
 		return out, err
 	}
@@ -1920,7 +2044,7 @@ func (g *pilotAgent) never(app, bundle string) bool {
 // neverRefusal explains why an action in the app in front isn't allowed.
 func (g *pilotAgent) neverRefusal(name string, a pilotArgs) string {
 	switch name {
-	case "click", "click_at", "type_text", "press_key", "scroll", "menu_pick", "drag", "hover", "paste_table", "paste_text":
+	case "click", "click_at", "type_text", "press_key", "scroll", "menu_pick", "drag", "draw", "hover", "paste_table", "paste_text":
 	default:
 		return ""
 	}

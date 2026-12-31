@@ -90,6 +90,20 @@ export function IntegrationSettings({ s, setS, onTokenRegenerated }: { s: Settin
         <input type="checkbox" checked={a.allowTools} onChange={(e) => set({ allowTools: e.target.checked })} />
         Let API callers use MCP tools that don't need approval (send <span className="mono">"owlbright_tools": true</span>)
       </label>
+      {a.mcpEnabled && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={!!a.allowPilot} onChange={(e) => set({ allowPilot: e.target.checked })} />
+            Let other apps use Pilot through the MCP server (see the screen, start tasks, do single actions)
+          </label>
+          {a.allowPilot && (
+            <p className="small err-text">
+              Any app with the token can then read what's on your screen and ask Pilot to act. Risky steps still wait for your OK on screen, and the never-touch apps
+              and password fields stay off limits.
+            </p>
+          )}
+        </>
+      )}
       {status && (
         <p className={"small " + (status.error ? "err-text" : "muted")}>
           {status.error ? status.error : status.running ? `Running at ${status.url}` : a.enabled ? "Click Apply to start it." : "Off"}

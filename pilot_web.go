@@ -29,7 +29,7 @@ func pilotWebToolDefs() []ToolDef {
 
 // screenActions are the tools that click or type on screen.
 var screenActions = map[string]bool{"click": true, "click_at": true, "type_text": true, "press_key": true,
-	"drag": true, "paste_table": true, "paste_text": true}
+	"drag": true, "draw": true, "paste_table": true, "paste_text": true}
 
 var humanCheckRe = regexp.MustCompile(`(?i)captcha|i'?m not a robot|verify (that )?you are (a )?human|are you a robot|human verification|press and hold`)
 
@@ -183,7 +183,7 @@ func (g *pilotAgent) promptRefusal(name string, a pilotArgs) string {
 	for _, p := range g.tree.Prompts {
 		if permissionPrompts[p] {
 			switch name {
-			case "click_at", "press_key", "drag", "paste_text", "paste_table":
+			case "click_at", "press_key", "drag", "draw", "paste_text", "paste_table":
 				return "macOS is showing a permission or password prompt. Pilot never answers those: use ask_user so the user does it."
 			case "type_text":
 				if a.ID == nil {
@@ -206,7 +206,7 @@ func (g *pilotAgent) promptRefusal(name string, a pilotArgs) string {
 	for _, p := range g.tree.Prompts {
 		if securityApp(p, "") {
 			switch name {
-			case "click_at", "press_key", "drag", "paste_text", "paste_table":
+			case "click_at", "press_key", "drag", "draw", "paste_text", "paste_table":
 				return securityRefusal
 			case "type_text":
 				if a.ID == nil {

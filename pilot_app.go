@@ -78,6 +78,7 @@ type helperEvent struct {
 	Answer string `json:"answer"`
 	Reason string `json:"reason"`
 	On     bool   `json:"on"`
+	Mode   string `json:"mode"`
 }
 
 type helperReply struct {
@@ -379,6 +380,8 @@ type pilotManager struct {
 	testRun    bool      // the running task is from the test set
 	askApp     string    // app named in the next approval
 	askingApp  string    // app named in the approval on screen
+
+	pilotMore
 }
 
 func (a *App) pilotState() PilotState {
@@ -651,6 +654,8 @@ func (a *App) onPilotEvent(ev helperEvent) {
 		if a.ctx != nil {
 			runtime.WindowShow(a.ctx)
 		}
+	default:
+		a.onPilotEventMore(ev)
 	}
 }
 
@@ -842,6 +847,7 @@ func (a *App) startPilot(task string, fromWindow, show bool) error {
 		m.mu.Unlock()
 		return errors.New("Pilot is already working on a task")
 	}
+	cfg, show = a.pilotApplyOverride(cfg, show)
 	ctx, cancel := context.WithCancel(context.Background())
 	m.running, m.task, m.cancel, m.err = true, task, cancel, ""
 	m.voiceTask = !fromWindow && time.Since(m.heardAt) < 15*time.Second
@@ -983,7 +989,7 @@ func (a *App) runPilot(ctx context.Context, cfg PilotConfig, task, earlier strin
 	h.ui("ui.running", map[string]any{"on": true})
 	h.ui("ui.show", map[string]any{"focus": false})
 	h.ui("ui.status", map[string]any{"text": "Working on: " + task + "\nEsc stops me."})
-	if !show {
+	if !show && cfg.Mode != modeDryRun {
 		h.ui("ui.border", map[string]any{"on": true})
 	}
 	if err := a.pilotEnsurePermissions(ctx, h, cfg); err != nil {
@@ -1112,8 +1118,9 @@ func (a *App) runPilot(ctx context.Context, cfg PilotConfig, task, earlier strin
 	m.mu.Lock()
 	agent.spoken = m.voiceTask
 	m.mu.Unlock()
+	a.pilotSetupAgent(agent, cfg, h, ep, opt, fastOpt, fast)
 	started := time.Now()
-	summary, err := agent.Run(ctx, task, earlier)
+	summary, err := a.pilotRunTask(ctx, agent, task, earlier)
 	m.mu.Lock()
 	m.lastTask, m.lastResult, m.lastEnd = task, summary, time.Now()
 	if err != nil && summary == "" {
@@ -1139,6 +1146,7 @@ func (a *App) runPilot(ctx context.Context, cfg PilotConfig, task, earlier strin
 	voiceTask := m.voiceTask
 	m.mu.Unlock()
 	rec := pilotRunFrom(task, model, started.UnixMilli(), log)
+	a.pilotFinishRecord(&rec, agent, cfg.Mode)
 	if rec.Ms == 0 {
 		rec.Ms = time.Since(started).Milliseconds()
 	}

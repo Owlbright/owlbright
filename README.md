@@ -41,6 +41,22 @@ Press **Option + Space**, then say or type what you want done.
 - **Hands control back:** it pauses when you take the mouse, accepts new instructions mid-task, and stops when you press Esc, say "stop" or lock the screen.
 - **Runs locally:** with a local vision model in LM Studio, the screen never leaves your Mac. Cloud models work too, with a clear warning.
 - **Lives in its own small helper app**, so macOS permissions survive app updates.
+- **Instant commands:** "scroll down", "a bit more", "next tab", "zoom in", "go back", "press cmd+t", "type hello", "click" and "open Safari" run at once, with no model call.
+- **Acts while the model is still writing:** each step runs as soon as its instructions are complete (Settings > Pilot & privacy).
+- **Four modes:** Drive (mouse and keyboard), Background (never moves your pointer, keeps going while you work), Dry run (shows what it would do, changes nothing) and Guide (points, you click). Switch from the bar, in settings, or by saying "background mode".
+- **Saved workflows:** save a finished task from History, then run it again by name ("run workflow weekly report with week = 12"). Each step finds its button again by name; when the screen has changed, the model takes over from that step.
+- **Remembers preferences** you state, like "always use Apple Mail", and keeps a local timing log of each step (no screen content) that you can copy from History.
+
+### Pilot for other agents (MCP)
+
+With Settings > Other apps > "Let other apps use Pilot" on, Owlbright's local MCP server also offers `pilot_observe`, `pilot_run_task`, `pilot_task_status`, `pilot_stop`, `pilot_act` and `pilot_set_mode`, so a coding agent can see your screen and ask Pilot to act. Every action goes through Pilot's safety rules and your on-screen approvals. Add it to Claude Code with the port and token from that settings page:
+
+```sh
+claude mcp add --transport http owlbright http://127.0.0.1:8686/mcp \
+  --header "Authorization: Bearer <your owl_ token>"
+```
+
+Any app with the token can read what is on your screen, so leave this off unless you need it.
 
 ## Features
 
