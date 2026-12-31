@@ -242,7 +242,7 @@ export default function PilotModal({ settings, onSave, onClose }: Props) {
 
               {st.log.length > 0 ? (
                 <div className="pilot-log">
-                  {st.log.map((ev, i) => (
+                  {st.log.filter((ev) => ev.kind !== "result").map((ev, i) => (
                     <LogLine key={i} ev={ev} />
                   ))}
                   <div ref={logEnd} />
@@ -365,7 +365,7 @@ function TestSet({ canRun }: { canRun: boolean }) {
     if (!shown) return;
     const lines = [
       `Owlbright Pilot test set, ${fmtWhen(shown.started)}, model ${shown.model || "unknown"}: ${shown.passed}/${shown.results.filter((x) => x.outcome !== "skipped").length || shown.total} passed`,
-      ...shown.results.map((r) => [r.outcome === "skipped" ? "Skipped" : r.passed ? "Pass" : "Fail", r.name, fmtMs(r.ms), `${r.steps} steps`, (r.note || "").replace(/\s+/g, " ").slice(0, 200)].join(" | ")),
+      ...shown.results.map((r) => [r.outcome === "skipped" ? "Skipped" : r.passed ? "Pass" : "Fail", r.name, fmtMs(r.ms), `${r.steps} steps`, (r.note || "").replace(/\s+/g, " ").slice(0, r.passed ? 200 : 700)].join(" | ")),
     ];
     await navigator.clipboard.writeText(lines.join("\n"));
     setCopied(true);
@@ -464,7 +464,7 @@ function Check({ ok, label, busy, optional }: { ok: boolean; label: string; busy
 }
 
 function LogLine({ ev }: { ev: PilotEvent }) {
-  const icon = { start: "▶", step: "→", status: "·", ask: "?", question: "?", redirect: "↪", done: "✓", error: "!", stopped: "■" }[ev.kind] ?? "·";
+  const icon = { start: "▶", step: "→", status: "·", ask: "?", question: "?", redirect: "↪", done: "✓", error: "!", stopped: "■", result: "·" }[ev.kind] ?? "·";
   return (
     <div className={`pilot-line ${ev.kind}`}>
       <span className="pilot-icon">{icon}</span>

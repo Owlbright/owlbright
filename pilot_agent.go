@@ -752,6 +752,9 @@ func (g *pilotAgent) run(ctx context.Context, task, earlier string) (string, err
 		msgs = append(msgs, oaMessage{Role: "assistant", Content: nil, ToolCalls: asked})
 		for _, r := range done {
 			msgs = append(msgs, oaMessage{Role: "tool", ToolCallID: r.call.ID, Content: strp(r.result)})
+			// Kept in the run's log (not shown) so a failed test set task
+			// can say what the last actions returned.
+			g.emit("result", r.call.Function.Name+": "+clipText(r.result, 160), step, r.call.Function.Name)
 		}
 	}
 }

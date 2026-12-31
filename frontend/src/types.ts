@@ -523,7 +523,7 @@ export interface SetupStatus {
 }
 
 export interface PilotEvent {
-  kind: "start" | "step" | "status" | "ask" | "question" | "redirect" | "done" | "error" | "stopped";
+  kind: "start" | "step" | "status" | "ask" | "question" | "redirect" | "done" | "error" | "stopped" | "result";
   text: string;
   step?: number;
   action?: string;

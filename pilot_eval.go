@@ -462,5 +462,23 @@ func (a *App) runPilotTask(parent context.Context, task string) PilotRun {
 	if r.Ms == 0 {
 		r.Ms = time.Since(started).Milliseconds()
 	}
+	if r.Outcome != "done" {
+		r.Result += lastResults(log, 3)
+	}
 	return r
+}
+
+// lastResults lists what the last few actions returned, for a failed task's
+// note: the question alone didn't say why a model got stuck.
+func lastResults(log []PilotEvent, n int) string {
+	var got []string
+	for i := len(log) - 1; i >= 0 && len(got) < n; i-- {
+		if log[i].Kind == "result" {
+			got = append([]string{log[i].Text}, got...)
+		}
+	}
+	if len(got) == 0 {
+		return ""
+	}
+	return " Last results: " + strings.Join(got, " / ")
 }
