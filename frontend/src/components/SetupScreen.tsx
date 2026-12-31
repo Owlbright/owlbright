@@ -75,6 +75,7 @@ export default function SetupScreen({ onDone, onLibrary }: Props) {
             </button>
           </div>
           {!st && <p className="muted small">Looking for LM Studio, Ollama and ds4 on this Mac…</p>}
+          {st && !anyVision && <SmallModelCard starter onDone={() => void check()} />}
           {st && (
             <>
               <div className="setup-engines">
@@ -107,8 +108,7 @@ export default function SetupScreen({ onDone, onLibrary }: Props) {
                   ))}
                 </div>
               )}
-              {st.advice && <p className="setup-advice">{st.advice}</p>}
-              {!st.models.some((m) => m.vision) && <SmallModelCard onDone={() => void check()} />}
+              {st.advice && anyVision && <p className="setup-advice">{st.advice}</p>}
               <div className="row">
                 <span className="muted small grow">This Mac has {gb(st.ramBytes)} of memory. Models up to about {gb(st.ramBytes * 0.6)} run comfortably.</span>
                 <button className="secondary" onClick={onLibrary}>
@@ -130,7 +130,7 @@ export default function SetupScreen({ onDone, onLibrary }: Props) {
           <p className="muted small">
             {anyVision
               ? "Press ⌥Space anywhere and say what you want, like “make a note with a shopping list”. Pilot asks before anything risky and never types passwords. Next, macOS asks you to allow it to control the Mac and see the screen."
-              : "Pilot needs a model that can see images, like Qwen3.8 27B in LM Studio. You can turn it on later."}
+              : "Pilot needs a model that can see images. Set up the recommended model above, or turn Pilot on later."}
           </p>
         </section>
 

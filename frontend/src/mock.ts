@@ -6,7 +6,7 @@ let mockWorkflows: PilotWorkflow[] = [
   { id: "wf1", name: "Weekly report email", task: "Draft the weekly report email to the team", created: Date.now() - 86400_000, placeholders: ["week"],
     steps: [{ tool: "mail_draft", args: { to: "team@example.com", subject: "Weekly report, {week}", body: "Hi all, here is the report for {week}." }, desc: "draft an email to team@example.com" }] },
 ];
-import { mockExtra } from "./mockExtra";
+import { smallDone, mockExtra } from "./mockExtra";
 
 type Listener = (d: unknown) => void;
 const listeners = new Map<string, Set<Listener>>();
@@ -250,6 +250,17 @@ export async function mockBackend(method: string, args: unknown[]): Promise<unkn
       setTimeout(() => mockEvents.emit("mcp:status", mcpStatuses()), 300);
       return;
     case "SetupStatus":
+      // ?fresh in the address previews a brand-new Mac: no engines, no models.
+      if (location.search.includes("fresh"))
+        return {
+          ramBytes: 16 * 2 ** 30, accessibility: false, screen: false, pilotReady: false, advice: "",
+          engines: [
+            { id: "lmstudio", name: "LM Studio", kind: "lmstudio", installed: smallDone, running: smallDone },
+            { id: "ollama", name: "Ollama", kind: "ollama", installed: false, running: false },
+          ],
+          models: smallDone ? [{ endpointId: "lmstudio", engine: "LM Studio", model: "qwen/qwen3-vl-4b", name: "Qwen3-VL 4B", vision: true, sizeBytes: 3 * 2 ** 30, note: "" }] : [],
+          recommended: smallDone ? 0 : -1,
+        };
       return {
         ramBytes: 128 * 2 ** 30, accessibility: true, screen: false, pilotReady: true, advice: "",
         engines: [

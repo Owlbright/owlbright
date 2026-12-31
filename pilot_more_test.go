@@ -807,3 +807,12 @@ func TestPilotSmallModelChoice(t *testing.T) {
 		}
 	}
 }
+
+func TestLmsPercent(t *testing.T) {
+	if p, ok := lmsPercent("Downloading qwen/qwen3-vl-4b [=====>   ] 45.5% 1.2 GB/2.9 GB"); !ok || p != 45.5 {
+		t.Fatal(p, ok)
+	}
+	if _, ok := lmsPercent("Resolving model"); ok {
+		t.Fatal("no percent expected")
+	}
+}

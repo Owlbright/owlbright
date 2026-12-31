@@ -14,7 +14,7 @@ import type {
   TestTarget,
 } from "./types";
 
-let smallDone = false;
+export let smallDone = false;
 import { mockEvents } from "./mock";
 
 const GB = 1 << 30;
@@ -168,7 +168,7 @@ export async function mockExtra(
     case "DownloadJobs":
       return [...jobs.values()];
     case "PilotSmallModelStatus":
-      return { name: "Qwen3-VL 4B", model: "qwen/qwen3-vl-4b", engine: "lmstudio", sizeGB: 3, installed: smallDone, inUse: smallDone };
+      return { name: "Qwen3-VL 4B", model: "qwen/qwen3-vl-4b", engine: "lmstudio", sizeGB: 3, installed: smallDone, inUse: smallDone, needsEngine: !smallDone, canInstall: true };
     case "InstallSmallModel":
     case "InstallPilotSmallModel": {
       const id = "small-" + Date.now();
@@ -176,6 +176,7 @@ export async function mockExtra(
       jobs.set(id, job as never);
       const t = setInterval(() => {
         job.done = Math.min(job.total, job.done + 6e8);
+        job.message = job.done < 1.3e9 ? "Installing LM Studio, the free app that runs models on your Mac…" : "";
         if (job.done >= job.total) {
           job.status = "done";
           smallDone = true;

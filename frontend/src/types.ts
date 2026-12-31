@@ -244,6 +244,8 @@ export interface PilotSmallModel {
   installed: boolean;
   inUse: boolean;
   problem?: string;
+  needsEngine: boolean;
+  canInstall: boolean;
 }
 
 export interface DownloadJob {

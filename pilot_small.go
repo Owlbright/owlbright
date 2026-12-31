@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
@@ -30,6 +32,11 @@ type PilotSmallModel struct {
 	Installed bool   `json:"installed"` // the engine has it
 	InUse     bool   `json:"inUse"`     // Pilot's click finder points at it
 	Problem   string `json:"problem,omitempty"`
+	// NeedsEngine: no LM Studio or Ollama yet. CanInstall: Owlbright can
+	// install LM Studio itself (Homebrew is there, or LM Studio only needs
+	// opening once), so a first-time user needs one click.
+	NeedsEngine bool `json:"needsEngine"`
+	CanInstall  bool `json:"canInstall"`
 }
 
 // smallModelFor picks 4B with 16 GB of memory or more, 2B below.
@@ -73,7 +80,12 @@ func (a *App) PilotSmallModelStatus() PilotSmallModel {
 	ep, ok := a.smallEngine()
 	if !ok {
 		name, model, size := smallModelFor(ram, "lmstudio")
-		return PilotSmallModel{Name: name, Model: model, SizeGB: size, Problem: "Install LM Studio or Ollama first."}
+		st := PilotSmallModel{Name: name, Model: model, SizeGB: size, NeedsEngine: true}
+		st.CanInstall = lmStudioApp() != "" || findBrew() != ""
+		if !st.CanInstall {
+			st.Problem = "Install LM Studio (free, from lmstudio.ai) first, open it once, then come back."
+		}
+		return st
 	}
 	name, model, size := smallModelFor(ram, ep.Kind)
 	st := PilotSmallModel{Name: name, Model: model, Engine: ep.ID, SizeGB: size}
@@ -127,16 +139,28 @@ func (a *App) InstallSmallModel() (string, error) { return a.installSmallModel(f
 
 func (a *App) installSmallModel(forPilot bool) (string, error) {
 	st := a.PilotSmallModelStatus()
-	if st.Engine == "" {
+	if st.Engine == "" && !st.CanInstall {
 		return "", errors.New(st.Problem)
 	}
-	ep, err := a.endpoint(st.Engine)
-	if err != nil {
-		return "", err
-	}
-	j, ctx := a.newJob(ep.Kind, st.Name)
+	j, ctx := a.newJob("lmstudio", st.Name)
 	go func() {
-		err := a.runtimes.Ensure(ctx, ep, func(t string) { a.updateJob(j, func(j *DownloadJob) { j.Message = t }) })
+		if st.NeedsEngine {
+			if err := a.installLMStudio(ctx, j); err != nil {
+				a.finishJob(j, ctx, err)
+				return
+			}
+			st = a.PilotSmallModelStatus()
+			if st.Engine == "" {
+				a.finishJob(j, ctx, errors.New("LM Studio is installed but didn't finish setting up. Open LM Studio once, then try again."))
+				return
+			}
+		}
+		ep, err := a.endpoint(st.Engine)
+		if err != nil {
+			a.finishJob(j, ctx, err)
+			return
+		}
+		err = a.runtimes.Ensure(ctx, ep, func(t string) { a.updateJob(j, func(j *DownloadJob) { j.Message = t }) })
 		if err == nil && !st.Installed {
 			if ep.Kind == "ollama" {
 				err = a.ollamaPull(ctx, ep, st.Model, j)
@@ -188,7 +212,13 @@ func (a *App) lmsGet(ctx context.Context, model string, j *DownloadJob) error {
 			continue
 		}
 		last = line
-		a.updateJob(j, func(j *DownloadJob) { j.Message = clipText(line, 120) })
+		pct, ok := lmsPercent(line)
+		a.updateJob(j, func(j *DownloadJob) {
+			j.Message = clipText(line, 120)
+			if ok {
+				j.Total, j.Done = 1000, int64(pct*10)
+			}
+		})
 	}
 	if err := cmd.Wait(); err != nil {
 		if ctx.Err() != nil {
@@ -201,3 +231,64 @@ func (a *App) lmsGet(ctx context.Context, model string, j *DownloadJob) error {
 
 // ansiRe matches terminal color and cursor codes in lms output.
 var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+
+// lmStudioApp finds LM Studio.app, installed or not yet opened.
+func lmStudioApp() string {
+	return firstExisting("/Applications/LM Studio.app", filepath.Join(os.Getenv("HOME"), "Applications", "LM Studio.app"))
+}
+
+// installLMStudio installs LM Studio with Homebrew when it isn't there, then
+// opens it once in the background: its lms command is set up on first launch.
+func (a *App) installLMStudio(ctx context.Context, j *DownloadJob) error {
+	say := func(t string) { a.updateJob(j, func(j *DownloadJob) { j.Message = t }) }
+	if lmStudioApp() == "" {
+		brew := findBrew()
+		if brew == "" {
+			return errors.New("Install LM Studio (free, from lmstudio.ai), open it once, then try again.")
+		}
+		say("Installing LM Studio, the free app that runs models on your Mac…")
+		cmd := exec.CommandContext(ctx, brew, "install", "--cask", "lm-studio")
+		cmd.Env = append(os.Environ(), "HOMEBREW_NO_AUTO_UPDATE=1", "NONINTERACTIVE=1")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { killGroup(cmd); return nil }
+		if out, err := cmd.CombinedOutput(); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("couldn't install LM Studio: %s", clipText(lastLine(string(out), err), 200))
+		}
+	}
+	if findLMS() != "" {
+		return nil
+	}
+	say("Opening LM Studio once to finish setting it up…")
+	if app := lmStudioApp(); app != "" {
+		_ = exec.Command("open", "-g", "-a", app).Run()
+	}
+	for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); {
+		if findLMS() != "" {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+	return errors.New("LM Studio didn't finish setting up. Open LM Studio, follow its first screen, then try again.")
+}
+
+var lmsPctRe = regexp.MustCompile(`(\d{1,3}(?:\.\d+)?)\s*%`)
+
+// lmsPercent reads the progress percentage from an lms download line.
+func lmsPercent(line string) (float64, bool) {
+	m := lmsPctRe.FindStringSubmatch(line)
+	if m == nil {
+		return 0, false
+	}
+	var p float64
+	if _, err := fmt.Sscanf(m[1], "%g", &p); err != nil || p > 100 {
+		return 0, false
+	}
+	return p, true
+}
