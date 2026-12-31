@@ -734,3 +734,76 @@ func TestPilotRibbonStylingGoesToFormatCells(t *testing.T) {
 		t.Fatal("Bold refused outside a spreadsheet")
 	}
 }
+
+func TestPilotRecheckRefusesChangedTarget(t *testing.T) {
+	for answer, wantPress := range map[string]bool{
+		`{"gone":true}`:                                              false,
+		`{"role":"button","label":"Delete all"}`:                     false,
+		`{"role":"button","label":"New Note","frame":[10,10,50,20]}`: true,
+	} {
+		io := &fakePilotIO{tree: notesTree(), recheck: answer}
+		s := &scripted{turns: []modelTurn{call("click", `{"id":0}`), call("done", `{"summary":"ok"}`)}}
+		g, _ := newTestAgent(t, io, s, PilotConfig{})
+		if _, err := g.Run(context.Background(), "make a note", ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(io.did("press")) > 0; got != wantPress {
+			t.Fatalf("%s: pressed %v", answer, got)
+		}
+	}
+}
+
+func TestPilotDoneNeedsProof(t *testing.T) {
+	// The click leaves the screen as it was, so the first done is sent back.
+	io := &fakePilotIO{tree: notesTree()}
+	s := &scripted{turns: []modelTurn{
+		call("click", `{"id":0}`),
+		call("done", `{"summary":"first"}`),
+		call("done", `{"summary":"second"}`),
+	}}
+	g, _ := newTestAgent(t, io, s, PilotConfig{})
+	g.doneProof = true
+	sum, err := g.Run(context.Background(), "make a note", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum != "second" {
+		t.Fatalf("done accepted without a look: %q", sum)
+	}
+}
+
+func TestPilotHandsBackAfterRefusedTurns(t *testing.T) {
+	// Element 4 is a password field: every try is refused.
+	io := &fakePilotIO{tree: notesTree()}
+	var turns []modelTurn
+	for i := 0; i < 3; i++ {
+		turns = append(turns, call("type_text", fmt.Sprintf(`{"id":4,"text":"secret%d"}`, i)))
+	}
+	turns = append(turns, call("done", `{"summary":"gave up"}`))
+	s := &scripted{turns: turns}
+	g, asked := newTestAgent(t, io, s, PilotConfig{})
+	_ = asked
+	_, _ = g.Run(context.Background(), "log in", "")
+	// The test agent answers a hand-back with "it's done", which goes to the
+	// model as the user's instruction.
+	if !strings.Contains(fmt.Sprint(s.seen), "it's done") {
+		t.Fatal("no hand-back after three refused turns")
+	}
+}
+
+func TestPilotSmallModelChoice(t *testing.T) {
+	for _, c := range []struct {
+		ram   int64
+		kind  string
+		model string
+	}{
+		{8 << 30, "lmstudio", "qwen/qwen3-vl-2b"},
+		{128 << 30, "lmstudio", "qwen/qwen3-vl-4b"},
+		{8 << 30, "ollama", "qwen3-vl:2b"},
+		{32 << 30, "ollama", "qwen3-vl:4b"},
+	} {
+		if _, m, _ := smallModelFor(c.ram, c.kind); m != c.model {
+			t.Fatalf("%d %s: %s", c.ram>>30, c.kind, m)
+		}
+	}
+}

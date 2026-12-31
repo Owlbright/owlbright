@@ -67,7 +67,14 @@ type pilotExtras struct {
 	// finalCheck takes one more look before accepting done on longer tasks.
 	finalCheck bool
 	finalDone  bool
-	actCount   int
+	// doneProof refuses one done that came right after an action, or after
+	// an action that left the screen unchanged, and asks for a look first.
+	doneProof    bool
+	proofAsked   bool
+	turnActed    bool // an action ran in this model turn
+	lastStill    bool // the last acting step left the screen unchanged
+	refusedTurns int  // turns in a row in which every action was refused
+	actCount     int
 	// actions are the actions done so far, for saving as a workflow.
 	actions []PilotAction
 	planned []string // dry run: what would have been done

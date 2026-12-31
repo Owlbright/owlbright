@@ -3,6 +3,7 @@ import type {
   ChatRequest,
   ChunkText,
   DownloadJob,
+  PilotSmallModel,
   EmbedderStatus,
   FitCheck,
   HFFile,
@@ -159,6 +160,8 @@ export const api = {
   pullOllama: (endpointId: string, name: string) => call<string>("PullOllama", endpointId, name),
   downloadDs4: (variant: string) => call<string>("DownloadDs4", variant),
   downloadJobs: () => call<DownloadJob[]>("DownloadJobs"),
+  pilotSmallModelStatus: () => call<PilotSmallModel>("PilotSmallModelStatus"),
+  installPilotSmallModel: () => call<string>("InstallPilotSmallModel"),
   cancelDownload: (id: string) => call<void>("CancelDownload", id),
   // voice
   voiceStatus: () => call<VoiceStatus>("VoiceStatus"),

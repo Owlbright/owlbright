@@ -20,16 +20,17 @@ import (
 )
 
 type fakePilotIO struct {
-	mu     sync.Mutex
-	tree   pilotTree
-	shot   string
-	calls  []string
-	args   []map[string]any
-	fail   map[string]string
-	front  int
-	focus  string // JSON answer for "focused"
-	filled string // answer for "filledCells", like "3|Budget"
-	note   string // answer for "appendNote": ok|name, none or many
+	mu      sync.Mutex
+	tree    pilotTree
+	shot    string
+	calls   []string
+	args    []map[string]any
+	fail    map[string]string
+	front   int
+	focus   string // JSON answer for "focused"
+	filled  string // answer for "filledCells", like "3|Budget"
+	note    string // answer for "appendNote": ok|name, none or many
+	recheck string // JSON answer for "recheck"
 }
 
 func (f *fakePilotIO) Call(ctx context.Context, cmd string, args map[string]any) (json.RawMessage, error) {
@@ -57,6 +58,10 @@ func (f *fakePilotIO) Call(ctx context.Context, cmd string, args map[string]any)
 		}
 	case "elementAt":
 		return json.RawMessage(`{"label":"Send"}`), nil
+	case "recheck":
+		if f.recheck != "" {
+			return json.RawMessage(f.recheck), nil
+		}
 	case "filledCells":
 		b, _ := json.Marshal(map[string]string{"result": f.filled})
 		return b, nil

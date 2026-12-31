@@ -760,6 +760,7 @@ func screenshot(_ args: [String: Any], _ done: @escaping (Result<[String: Any], 
     }
     let displayID = displayFor(point: anchor)
     let bounds = CGDisplayBounds(displayID)
+    let secrets = secureRects()
     Task {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -773,7 +774,7 @@ func screenshot(_ args: [String: Any], _ done: @escaping (Result<[String: Any], 
             config.width = w
             config.height = Int(Double(w) * Double(bounds.height) / Double(bounds.width))
             config.showsCursor = true
-            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let image = blackOut(try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config), secrets, area: bounds)
             let rep = NSBitmapImageRep(cgImage: image)
             guard let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
                 done(.failure(PilotError("couldn't encode the screenshot")))
@@ -1830,6 +1831,20 @@ func handle(_ req: [String: Any]) {
                 guard let x = num("x"), let y = num("y") else { throw PilotError("click needs x and y") }
                 click(at: CGPoint(x: x, y: y), button: (args["button"] as? String) ?? "left", count: Int(num("count") ?? 1))
                 reply(id, [:])
+            case "recheck":
+                // The element as it is now, to catch a target that changed or
+                // went away between reading the screen and acting on it.
+                let n = Int(num("id") ?? -1)
+                guard n >= 0, n < lastElements.count else { reply(id, ["gone": true]); break }
+                let el = lastElements[n]
+                var roleRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &roleRef) != .success {
+                    reply(id, ["gone": true]); break
+                }
+                var d = describe(el)
+                d.removeValue(forKey: "value")
+                if let f = frameOf(el) { d["frame"] = [Int(f.origin.x), Int(f.origin.y), Int(f.width), Int(f.height)] }
+                reply(id, d)
             case "elementAt":
                 guard let x = num("x"), let y = num("y") else { throw PilotError("elementAt needs x and y") }
                 var el: AXUIElement?
@@ -2580,6 +2595,44 @@ func captureFilter(_ content: SCShareableContent, _ display: SCDisplay, _ args: 
     return SCContentFilter(display: display, excludingWindows: out)
 }
 
+// secureRects are the password fields on screen, in screen points: those in
+// the newest element list and the focused field. Captures paint them black,
+// so what is typed in a password field (dots, its length, a shown password)
+// never goes to a model or into text recognition.
+func secureRects() -> [CGRect] {
+    var out: [CGRect] = []
+    for el in lastElements where isSecure(el) {
+        if let f = frameOf(el), f.width > 0, f.height > 0 { out.append(f) }
+    }
+    if AXIsProcessTrusted() {
+        var focused: CFTypeRef?
+        if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+           let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() {
+            let el = f as! AXUIElement
+            if isSecure(el), let r = frameOf(el), r.width > 0, r.height > 0 { out.append(r) }
+        }
+    }
+    return out
+}
+
+// blackOut paints rects (screen points) black on an image of `area`.
+func blackOut(_ image: CGImage, _ rects: [CGRect], area: CGRect) -> CGImage {
+    let hits = rects.map { $0.insetBy(dx: -4, dy: -4).intersection(area) }.filter { !$0.isNull && $0.width > 0 }
+    guard !hits.isEmpty, area.width > 0, area.height > 0,
+          let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
+    let sx = CGFloat(image.width) / area.width, sy = CGFloat(image.height) / area.height
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+    for r in hits {
+        // Image rows go up from the bottom; screen points go down from the top.
+        let x = (r.minX - area.minX) * sx
+        let y = CGFloat(image.height) - (r.maxY - area.minY) * sy
+        ctx.fill(CGRect(x: x, y: y, width: r.width * sx, height: r.height * sy))
+    }
+    return ctx.makeImage() ?? image
+}
+
 // captureRegion grabs part of the screen (rect in screen points) as an
 // image, at up to `scale` pixels per point.
 func captureRegion(_ rect: CGRect, scale: CGFloat, args: [String: Any], _ done: @escaping (Result<(CGImage, CGRect), PilotError>) -> Void) {
@@ -2594,6 +2647,7 @@ func captureRegion(_ rect: CGRect, scale: CGFloat, args: [String: Any], _ done: 
         done(.failure(PilotError("that part of the screen isn't on a display")))
         return
     }
+    let secrets = secureRects()
     Task {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -2607,7 +2661,7 @@ func captureRegion(_ rect: CGRect, scale: CGFloat, args: [String: Any], _ done: 
             config.width = max(4, Int(region.width * s))
             config.height = max(4, Int(region.height * s))
             config.showsCursor = false
-            let image = try await SCScreenshotManager.captureImage(contentFilter: captureFilter(content, display, args), configuration: config)
+            let image = blackOut(try await SCScreenshotManager.captureImage(contentFilter: captureFilter(content, display, args), configuration: config), secrets, area: region)
             done(.success((image, region)))
         } catch {
             done(.failure(PilotError("capture failed: \(error.localizedDescription)")))

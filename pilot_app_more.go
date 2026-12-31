@@ -40,6 +40,7 @@ func (a *App) pilotSetupAgent(g *pilotAgent, cfg PilotConfig, h *pilotHelper, ep
 	g.mode = cfg.Mode
 	g.prefs = cfg.Preferences
 	g.finalCheck = true
+	g.doneProof = true
 	g.remember = a.pilotRemember
 	g.setMode = a.PilotSetMode
 	m := &a.pilot

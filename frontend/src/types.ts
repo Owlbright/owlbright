@@ -236,6 +236,16 @@ export interface HFFile {
   quant?: string;
 }
 
+export interface PilotSmallModel {
+  name: string;
+  model: string;
+  engine: string;
+  sizeGB: number;
+  installed: boolean;
+  inUse: boolean;
+  problem?: string;
+}
+
 export interface DownloadJob {
   id: string;
   target: "lmstudio" | "ollama" | "ds4";

@@ -1,5 +1,6 @@
 // Mock implementations of the newer backend methods, for `npm run dev`.
 import type {
+
   Conversation,
   DownloadJob,
   InstalledModel,
@@ -12,6 +13,8 @@ import type {
   TestRun,
   TestTarget,
 } from "./types";
+
+let smallDone = false;
 import { mockEvents } from "./mock";
 
 const GB = 1 << 30;
@@ -164,6 +167,23 @@ export async function mockExtra(
     }
     case "DownloadJobs":
       return [...jobs.values()];
+    case "PilotSmallModelStatus":
+      return { name: "Qwen3-VL 4B", model: "qwen/qwen3-vl-4b", engine: "lmstudio", sizeGB: 3, installed: smallDone, inUse: smallDone };
+    case "InstallPilotSmallModel": {
+      const id = "small-" + Date.now();
+      const job = { id, target: "lmstudio", name: "Qwen3-VL 4B", done: 0, total: 3e9, status: "downloading", message: "" };
+      jobs.set(id, job as never);
+      const t = setInterval(() => {
+        job.done = Math.min(job.total, job.done + 6e8);
+        if (job.done >= job.total) {
+          job.status = "done";
+          smallDone = true;
+          clearInterval(t);
+        }
+        mockEvents.emit("library:job", { ...job });
+      }, 300);
+      return id;
+    }
     case "CancelDownload": {
       const j = jobs.get(String(args[0]));
       if (j) {

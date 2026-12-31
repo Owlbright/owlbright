@@ -479,11 +479,14 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 		if acted {
 			if g.screenSig == prevSig {
 				noProgress++
+				g.lastStill = true
 			} else {
 				noProgress = 0
+				g.lastStill = false
 			}
 		}
 		prevSig, acted = g.screenSig, false
+		g.turnActed = false
 		if noProgress >= 4 || g.repeats >= 3 {
 			stop, said := g.handBack(ctx, step)
 			if stop {
@@ -537,6 +540,7 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 		type ran struct {
 			call   oaToolCall
 			result string
+			ok     bool
 		}
 		var (
 			done             []ran
@@ -559,7 +563,7 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 				call.Function.Arguments = "{}"
 			}
 			if halt != "" {
-				done = append(done, ran{call, "Not done: " + halt})
+				done = append(done, ran{call, "Not done: " + halt, false})
 				return false
 			}
 			// If the user took over or said something while the model was
@@ -570,11 +574,12 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 			}
 			if g.userBusy() || g.hasInbox() {
 				halt = "the user stepped in, so look at the screen again first."
-				done = append(done, ran{call, "Not done: " + halt})
+				done = append(done, ran{call, "Not done: " + halt, false})
 				return false
 			}
 			if pilotActions[call.Function.Name] && g.mode != modeDryRun {
 				acted = true
+				g.turnActed = true
 			}
 			if clk.ActionMs == 0 {
 				clk.ActionMs = time.Since(t0).Milliseconds()
@@ -593,7 +598,7 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 			if ok && pilotActions[call.Function.Name] {
 				g.actCount++
 			}
-			done = append(done, ran{call, result})
+			done = append(done, ran{call, result, ok})
 			if !ok {
 				halt = "an earlier action in this turn didn't go as planned."
 				g.strongN = 2
@@ -676,6 +681,31 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 			continue
 		}
 		nudges = 0
+		// Every action refused, turn after turn: the model keeps asking for
+		// things Pilot won't do. Hand back instead of spinning.
+		allRefused := true
+		for _, r := range done {
+			if r.ok {
+				allRefused = false
+				break
+			}
+		}
+		if allRefused {
+			g.refusedTurns++
+		} else {
+			g.refusedTurns = 0
+		}
+		if g.refusedTurns >= 3 {
+			g.refusedTurns = 0
+			stop, said := g.handBack(ctx, step)
+			if stop {
+				return "", errPilotStopped
+			}
+			g.strongN = 2
+			if said != "" {
+				g.pending = append(g.pending, said)
+			}
+		}
 		asked := make([]oaToolCall, 0, len(done))
 		for _, r := range done {
 			asked = append(asked, r.call)
@@ -1192,6 +1222,16 @@ func (g *pilotAgent) act(ctx context.Context, step int, call oaToolCall) (string
 
 	switch name {
 	case "done":
+		// Proof before done. Seen live: Pilot said the card was dragged
+		// into the box twice when nothing had moved.
+		if g.doneProof && !g.proofAsked && g.actCount > 0 && !g.show && g.mode != modeDryRun && (g.turnActed || g.lastStill) {
+			g.proofAsked, g.finalDone = true, true
+			g.wantShot = g.cfg.Screenshots != "never"
+			if g.turnActed {
+				return "Not finished: you called done in the same turn as an action, before seeing what it did. Look at the screen now. If the task is really finished, call done again; if not, keep going.", false, "", true, nil
+			}
+			return "Not finished: the screen didn't change after your last action, so it may not have worked. Check the screen now. If the task is really finished, call done again; if not, try another way.", false, "", true, nil
+		}
 		if g.finalCheck && !g.finalDone && g.actCount > 3 && !g.show && g.mode != modeDryRun {
 			// Before ending a longer task, one more look to be sure.
 			g.finalDone = true
@@ -1325,6 +1365,10 @@ func (g *pilotAgent) act(ctx context.Context, step int, call oaToolCall) (string
 			g.wantShot = g.cfg.Screenshots != "never"
 			return fmt.Sprintf("Not done: you just clicked %q, and each click opens another new window or item. The one you opened is there already: look for it in the element list (a dialog or pop-up is listed first) or on the screenshot, and continue in it.", n.Label), false, "", false, nil
 		}
+	}
+	if msg := g.recheckTargets(ctx, name, a); msg != "" {
+		g.wantShot = g.cfg.Screenshots != "never"
+		return msg, false, "", false, nil
 	}
 	g.termOK = term // approved above: the helper may type into the terminal for this one action
 	res, err := g.do(ctx, name, a)
@@ -2250,4 +2294,73 @@ func (g *pilotAgent) ribbonRefusal(name string, a pilotArgs) string {
 		return ""
 	}
 	return "Not done: style cells with format_cells instead of the ribbon. Give the range (like \"A1\") and the styles (bold, font color, fill color as names like dark blue or white, number format) in one call."
+}
+
+// targetTools act on elements by number.
+var targetTools = map[string]bool{"click": true, "type_text": true, "drag": true, "hover": true, "scroll": true}
+
+// recheckTargets reads each element an action names once more, just before
+// acting, and refuses when it is gone or has become something else. Between
+// reading the screen and acting, a page can redraw, a menu can close or an
+// earlier action in the same turn can change the screen; acting on the old
+// number would hit the wrong thing. A target that only moved gets its new
+// position. If the helper can't check, the action goes ahead as before.
+func (g *pilotAgent) recheckTargets(ctx context.Context, name string, a pilotArgs) string {
+	if !targetTools[name] || g.tree == nil || g.mode == modeDryRun {
+		return ""
+	}
+	for _, p := range []*int{a.ID, a.FromID, a.ToID} {
+		if p == nil || *p >= ocrIDBase {
+			continue
+		}
+		if msg := g.recheckOne(ctx, *p); msg != "" {
+			return msg
+		}
+	}
+	return ""
+}
+
+func (g *pilotAgent) recheckOne(ctx context.Context, id int) string {
+	n, ok := g.node(id)
+	if !ok {
+		return ""
+	}
+	raw, err := g.io.Call(ctx, "recheck", map[string]any{"id": id})
+	if err != nil {
+		return ""
+	}
+	var now struct {
+		Gone  bool   `json:"gone"`
+		Role  string `json:"role"`
+		Label string `json:"label"`
+		Frame []int  `json:"frame"`
+	}
+	if json.Unmarshal(raw, &now) != nil {
+		return ""
+	}
+	what := n.Role
+	if n.Label != "" {
+		what = fmt.Sprintf("%s %q", n.Role, n.Label)
+	}
+	if now.Gone {
+		return fmt.Sprintf("Not done: element %d (%s) is gone from the screen since it was read. Look at the new element list and pick again.", id, what)
+	}
+	if now.Role != "" && n.Role != "" && now.Role != n.Role ||
+		now.Label != "" && n.Label != "" && !strings.EqualFold(strings.TrimSpace(now.Label), strings.TrimSpace(n.Label)) {
+		return fmt.Sprintf("Not done: element %d was %s when the screen was read and is now %s %q. The screen changed: look at the new element list and pick again.", id, what, now.Role, now.Label)
+	}
+	if len(now.Frame) == 4 && now.Frame[2] > 0 && now.Frame[3] > 0 {
+		g.setFrame(id, now.Frame)
+	}
+	return ""
+}
+
+// setFrame updates where an element is, after it moved.
+func (g *pilotAgent) setFrame(id int, f []int) {
+	for i := range g.tree.Nodes {
+		if g.tree.Nodes[i].ID == id {
+			g.tree.Nodes[i].Frame = append([]int(nil), f...)
+			return
+		}
+	}
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { isCloud, type PilotConfig, type Settings } from "../types";
-import { api } from "../api";
+import { isCloud, type DownloadJob, type PilotConfig, type PilotSmallModel, type Settings } from "../types";
+import { api, errText, onEvent } from "../api";
 
 interface Props {
   settings: Settings;
@@ -24,6 +24,34 @@ export default function PilotPrivacySettings({ settings, cfg, set }: Props) {
     setNewApp("");
   };
   const ep = settings.endpoints.find((e) => e.id === groundEp);
+  const [small, setSmall] = useState<PilotSmallModel | null>(null);
+  const [job, setJob] = useState<DownloadJob | null>(null);
+  const [smallErr, setSmallErr] = useState("");
+  useEffect(() => {
+    api.pilotSmallModelStatus().then(setSmall).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!job || job.status !== "downloading") return;
+    return onEvent<DownloadJob>("library:job", (j) => {
+      if (j.id !== job.id) return;
+      setJob(j);
+      if (j.status === "done" && small) {
+        // The backend saved it too; keep this window's copy in step so Save doesn't undo it.
+        set({ groundEndpointId: small.engine, groundModel: small.model });
+        api.pilotSmallModelStatus().then(setSmall).catch(() => {});
+      }
+    });
+  }, [job, small, set]);
+  const getSmall = async () => {
+    setSmallErr("");
+    try {
+      const id = await api.installPilotSmallModel();
+      setJob({ id, target: "lmstudio", name: small?.name ?? "", done: 0, total: 0, status: "downloading" });
+    } catch (e) {
+      setSmallErr(errText(e));
+    }
+  };
+  const smallInUse = !!small && cfg.groundEndpointId === small.engine && cfg.groundModel === small.model;
 
   return (
     <>
@@ -74,6 +102,26 @@ export default function PilotPrivacySettings({ settings, cfg, set }: Props) {
       </label>
 
       <div className="field-label">Click finder</div>
+      {small && (
+        <div className="row" style={{ alignItems: "center", gap: 12 }}>
+          {smallInUse ? (
+            <span className="small">Using {small.name} on this Mac.</span>
+          ) : job && job.status === "downloading" ? (
+            <span className="small">
+              Getting {small.name}
+              {job.total > 0 ? `: ${Math.round((job.done / job.total) * 100)}%` : job.message ? `: ${job.message}` : "…"}
+            </span>
+          ) : (
+            <>
+              <button type="button" className="secondary" onClick={getSmall} disabled={!!small.problem}>
+                {small.installed ? `Use ${small.name}` : `Get ${small.name} (about ${small.sizeGB} GB)`}
+              </button>
+              <span className="muted small">{small.problem || "A small vision model from Alibaba's Qwen team (Apache 2.0) that runs on this Mac. It finds things on screen and handles routine steps fast."}</span>
+            </>
+          )}
+        </div>
+      )}
+      {(smallErr || job?.status === "error") && <span className="error small">{smallErr || job?.message}</span>}
       <div className="row">
         <label className="grow">
           Engine
@@ -97,8 +145,8 @@ export default function PilotPrivacySettings({ settings, cfg, set }: Props) {
         </label>
       </div>
       <span className="muted small">
-        A small vision model that finds what Pilot describes on the screen (“the red Record button”) when it isn't in the element list. Good small models: Holo 3.1 0.8B or 4B
-        (H Company) and Qwen3-VL 4B Instruct, both Apache 2.0. Load one in LM Studio or Ollama, then type its name here.
+        A small vision model that finds what Pilot describes on the screen (“the red Record button”) when it isn't in the element list. Other good small models: Holo 3.1 0.8B or 4B
+        (H Company, Apache 2.0). Load one in LM Studio or Ollama, then type its name here.
         {ep && isCloud(ep) ? ` ${ep.name} runs in the cloud, so screenshots go there.` : ""}
       </span>
 
