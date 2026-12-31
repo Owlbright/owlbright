@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -438,16 +437,7 @@ func (c *ChatService) completeOnce(ctx context.Context, ep Endpoint, opt chatOpt
 	}
 	applyGenParams(body, opt)
 	adaptOpenAI(ep, body)
-	payload, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(ep.BaseURL, "/")+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if ep.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+ep.APIKey)
-	}
-	resp, err := c.client.Do(req)
+	resp, err := postChat(ctx, c.client, ep, body, false)
 	if err != nil {
 		return "", errors.New(friendlyConnError(ep, err))
 	}
@@ -659,24 +649,9 @@ func finishCalls(acc map[int]*callAcc) []ToolCall {
 func (c *ChatService) streamOnce(ctx context.Context, ep Endpoint, body map[string]any, id string) roundResult {
 	var res roundResult
 	adaptOpenAI(ep, body)
-	payload, err := json.Marshal(body)
-	if err != nil {
-		res.err = err.Error()
-		return res
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", ep.BaseURL+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		res.err = err.Error()
-		return res
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "text/event-stream")
-	if ep.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+ep.APIKey)
-	}
 	start := time.Now()
 	var first, last time.Time
-	resp, err := c.client.Do(httpReq)
+	resp, err := postChat(ctx, c.client, ep, body, true)
 	if err != nil {
 		if ctx.Err() == nil {
 			res.err = friendlyConnError(ep, err)
@@ -1021,16 +996,7 @@ func (c *ChatService) completeTools(ctx context.Context, ep Endpoint, opt chatOp
 		body["tools"] = defs
 	}
 	adaptOpenAI(ep, body)
-	payload, _ := json.Marshal(body)
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(ep.BaseURL, "/")+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		return modelTurn{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if ep.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+ep.APIKey)
-	}
-	resp, err := c.client.Do(req)
+	resp, err := postChat(ctx, c.client, ep, body, false)
 	if err != nil {
 		if ctx.Err() != nil {
 			return modelTurn{}, ctx.Err()

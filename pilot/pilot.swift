@@ -21,6 +21,7 @@ import Speech
 import Vision
 
 setvbuf(stdout, nil, _IOLBF, 0)
+if CommandLine.arguments.contains("--selftest") { runSelfTest() }
 
 // When Owlbright starts this as its own app ("Owlbright Pilot.app"), it
 // passes a socket to talk over instead of stdin and stdout. Running as a
@@ -129,7 +130,7 @@ func isSettable(_ el: AXUIElement, _ name: String) -> Bool {
 func isSecure(_ el: AXUIElement) -> Bool {
     let role = attrString(el, kAXRoleAttribute)
     let sub = attrString(el, kAXSubroleAttribute)
-    return sub == "AXSecureTextField" || role == "AXSecureTextField"
+    return sub == "AXSecureTextField" || role == "AXSecureTextField" || Secrets.isSecretField(el)
 }
 
 func frontmostApp() -> NSRunningApplication? {
@@ -555,8 +556,13 @@ func typeText(_ text: String, realKeys: Bool = false) throws {
     // took real key presses. Characters with no key (emoji, other scripts)
     // are injected one by one.
     let map = layoutKeys()
+    let mark = FocusMark.now()
+    let total = text.count
+    var typed = 0
     if !map.isEmpty {
         for ch in text {
+            if typed > 0 && typed % 20 == 0 { try mark.check(typed: typed, of: total) }
+            typed += 1
             if let (code, shift) = map[ch] {
                 let d = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true)
                 let u = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false)
@@ -578,7 +584,9 @@ func typeText(_ text: String, realKeys: Bool = false) throws {
         return
     }
     var units = Array(text.utf16)
+    let unitTotal = units.count
     while !units.isEmpty {
+        if units.count < unitTotal { try mark.check(typed: unitTotal - units.count, of: unitTotal) }
         let chunk = Array(units.prefix(16))
         units.removeFirst(chunk.count)
         let down = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: true)
@@ -760,7 +768,11 @@ func screenshot(_ args: [String: Any], _ done: @escaping (Result<[String: Any], 
     }
     let displayID = displayFor(point: anchor)
     let bounds = CGDisplayBounds(displayID)
-    let secrets = secureRects()
+    let (secrets, secretHidden) = secureRectsChecked()
+    if secretHidden {
+        done(.failure(PilotError("no screenshot: a password or code field has the keyboard and its place on screen is unknown, so nothing was captured. Use the element list, or ask the user")))
+        return
+    }
     Task {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -775,6 +787,7 @@ func screenshot(_ args: [String: Any], _ done: @escaping (Result<[String: Any], 
             config.height = Int(Double(w) * Double(bounds.height) / Double(bounds.width))
             config.showsCursor = true
             let image = blackOut(try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config), secrets, area: bounds)
+            steady.setShot(image, bounds)
             let rep = NSBitmapImageRep(cgImage: image)
             guard let data = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.72]) else {
                 done(.failure(PilotError("couldn't encode the screenshot")))
@@ -994,6 +1007,7 @@ final class Voice {
     var committed = ""
     var lastSound = Date()
     var noiseFloor: Float = -60   // audio thread only
+    var onset = Onset()           // audio thread only
     var timer: Timer?
     var generation = 0
     var starting = false
@@ -1131,16 +1145,12 @@ final class Voice {
 
     // isSpeech tells sound from the room's background noise: louder than a
     // slowly tracked noise floor by 12 dB. Runs on the audio thread.
+    // The level is tracked in 10 ms windows (Onset): quieter levels are
+    // followed quickly and louder ones slowly, so speech doesn't raise the
+    // floor but a noisier room does over a few seconds.
     func isSpeech(_ buf: AVAudioPCMBuffer) -> Bool {
         guard let ch = buf.floatChannelData, buf.frameLength > 0 else { return false }
-        let n = Int(buf.frameLength)
-        var sum: Float = 0
-        for i in 0..<n { let v = ch[0][i]; sum += v * v }
-        let db = 10 * log10(max(sum / Float(n), 1e-10))
-        // Follow quieter levels quickly and louder ones slowly, so speech
-        // doesn't raise the floor but a noisier room does over a few seconds.
-        noiseFloor = db < noiseFloor ? noiseFloor + (db - noiseFloor) * 0.3 : noiseFloor + 0.02
-        return db > max(noiseFloor + 12, -55)
+        return onset.feed(ch[0], count: Int(buf.frameLength), rate: buf.format.sampleRate)
     }
 
     var heard: String {
@@ -1150,17 +1160,7 @@ final class Voice {
     // endPause is how long the user must be quiet before what they said is
     // sent: short for one-word answers (yes, stop), longer when the words so
     // far end mid-thought ("open Mail and").
-    func endPause(_ t: String) -> TimeInterval {
-        let lower = t.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
-        let words = lower.split(separator: " ")
-        let quick: Set<String> = ["yes", "yeah", "yep", "no", "nope", "stop", "allow", "skip", "cancel", "ok", "okay", "allow all", "go ahead", "do it", "don't"]
-        if quick.contains(lower) { return 0.7 }
-        let trailing: Set<String> = ["and", "then", "to", "with", "the", "a", "an", "for", "of", "in", "on", "that", "but", "or", "so", "my", "from", "into", "called", "named", "about", "at", "also", "um", "uh", "like",
-                                    // corrections: "open Calculator, no wait, TextEdit" is one request
-                                    "wait", "actually", "mean", "instead", "sorry", "no"]
-        if t.hasSuffix(",") || (words.last.map { trailing.contains(String($0)) } ?? false) { return 2.6 }
-        return 1.6
-    }
+    func endPause(_ t: String) -> TimeInterval { SpeechBoundary.pause(t) }
 
     func tick() {
         guard on else { return }
@@ -1170,7 +1170,7 @@ final class Voice {
         let quiet = min(now.timeIntervalSince(lastChange), now.timeIntervalSince(lastSound))
         // A noisy room (music, a TV) can keep the sound up; 4 s with no new
         // words sends anyway.
-        if !t.isEmpty && (quiet > endPause(t) || now.timeIntervalSince(lastChange) > 4) {
+        if !t.isEmpty && (quiet > endPause(t) || now.timeIntervalSince(lastChange) > SpeechBoundary.cap(t)) {
             finish()
         } else if t.isEmpty && now.timeIntervalSince(segmentStart) > 45 && now.timeIntervalSince(lastSound) > 5 {
             newSegment()
@@ -1763,6 +1763,7 @@ func handle(_ req: [String: Any]) {
     func num(_ k: String) -> Double? { (args[k] as? NSNumber)?.doubleValue }
 
     if handleEyes(id, cmd, args) { return }
+    if handleSteady(id, cmd, args) { return }
     switch cmd {
     // UI commands run on the main thread.
     case "ui.show", "ui.hide", "ui.status", "ui.step", "ui.running", "ui.ask", "ui.endAsk", "ui.listening", "ui.partial",
@@ -2599,8 +2600,13 @@ func captureFilter(_ content: SCShareableContent, _ display: SCDisplay, _ args: 
 // the newest element list and the focused field. Captures paint them black,
 // so what is typed in a password field (dots, its length, a shown password)
 // never goes to a model or into text recognition.
-func secureRects() -> [CGRect] {
+func secureRects() -> [CGRect] { secureRectsChecked().0 }
+
+// secureRectsChecked also says whether a secret field has the keyboard but
+// its place on screen is unknown: then nothing is captured at all.
+func secureRectsChecked() -> ([CGRect], Bool) {
     var out: [CGRect] = []
+    var unknown = false
     for el in lastElements where isSecure(el) {
         if let f = frameOf(el), f.width > 0, f.height > 0 { out.append(f) }
     }
@@ -2609,10 +2615,12 @@ func secureRects() -> [CGRect] {
         if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
            let f = focused, CFGetTypeID(f) == AXUIElementGetTypeID() {
             let el = f as! AXUIElement
-            if isSecure(el), let r = frameOf(el), r.width > 0, r.height > 0 { out.append(r) }
+            if isSecure(el) {
+                if let r = frameOf(el), r.width > 0, r.height > 0 { out.append(r) } else { unknown = true }
+            }
         }
     }
-    return out
+    return (out, unknown)
 }
 
 // blackOut paints rects (screen points) black on an image of `area`.
@@ -2647,7 +2655,11 @@ func captureRegion(_ rect: CGRect, scale: CGFloat, args: [String: Any], _ done: 
         done(.failure(PilotError("that part of the screen isn't on a display")))
         return
     }
-    let secrets = secureRects()
+    let (secrets, secretHidden) = secureRectsChecked()
+    if secretHidden {
+        done(.failure(PilotError("no screenshot: a password or code field has the keyboard and its place on screen is unknown, so nothing was captured. Use the element list, or ask the user")))
+        return
+    }
     Task {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -3104,6 +3116,7 @@ final class LiveAudio {
     var preroll: [Data] = []
     var hangover = 0
     var noiseFloor: Float = -60
+    var onset = Onset()
     var chunkBytes = 3200
 
     // start opens the microphone at the given output rate. It returns an
@@ -3126,7 +3139,7 @@ final class LiveAudio {
         pending = Data()
         preroll = []
         hangover = 0
-        noiseFloor = -60
+        noiseFloor = -60; onset = Onset()
         chunkBytes = rate / 10 * 2   // 100 ms of 16-bit mono
         input.installTap(onBus: 0, bufferSize: 2048, format: inFormat) { [weak self] buf, _ in
             self?.feed(buf, rate: rate)
@@ -3172,15 +3185,13 @@ final class LiveAudio {
     // gate decides whether a chunk is sent: speech louder than the tracked
     // noise floor by 12 dB, the 300 ms before it, and 800 ms after it.
     func gate(_ chunk: Data, rate: Int) {
-        var sum: Double = 0
         let n = chunk.count / 2
+        var samples = [Float](repeating: 0, count: n)
         chunk.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
             let s = p.bindMemory(to: Int16.self)
-            for i in 0..<n { let v = Double(s[i]) / 32768; sum += v * v }
+            for i in 0..<n { samples[i] = Float(s[i]) / 32768 }
         }
-        let db = Float(10 * log10(max(sum / Double(max(n, 1)), 1e-10)))
-        noiseFloor = db < noiseFloor ? noiseFloor + (db - noiseFloor) * 0.3 : noiseFloor + 0.02
-        let speech = db > max(noiseFloor + 12, -55)
+        let speech = n > 0 && samples.withUnsafeBufferPointer { onset.feed($0.baseAddress!, count: n, rate: Double(rate)) }
         if speech {
             for c in preroll { sendChunk(c, rate: rate) }
             preroll = []
@@ -3301,3 +3312,437 @@ Thread.detachNewThread {
 
 emit("ready", ["accessibility": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()])
 app.run()
+
+// MARK: - Steady screen, focus while typing, end of speech, permission help
+//
+// settle.mark / settle: Owlbright asks for a small grey picture of the screen
+// before an action and then waits until the screen stops changing, so it
+// knows whether the action did anything (instead of a fixed pause).
+// patch: before a click at a point, compare the area around it with the
+// screenshot the model saw. shotRegion: a close-up for aiming.
+
+struct Thumb {
+    var px: [UInt8]
+    let cols: Int, rows: Int
+
+    // make shrinks an image to cols x rows grey cells (each the average of
+    // its area), so small things like a blinking caret barely count.
+    static func make(_ img: CGImage, cols: Int, rows: Int) -> Thumb {
+        var px = [UInt8](repeating: 0, count: cols * rows)
+        px.withUnsafeMutableBytes { p in
+            guard let ctx = CGContext(data: p.baseAddress, width: cols, height: rows, bitsPerComponent: 8, bytesPerRow: cols,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            ctx.interpolationQuality = .medium
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: cols, height: rows))
+        }
+        return Thumb(px: px, cols: cols, rows: rows)
+    }
+
+    // changed counts cells that differ by more than `by` grey levels.
+    func changed(_ o: Thumb, by: Int = 10) -> Int {
+        guard o.px.count == px.count else { return px.count }
+        var n = 0
+        for i in 0..<px.count where abs(Int(px[i]) - Int(o.px[i])) > by { n += 1 }
+        return n
+    }
+}
+
+final class Steady {
+    let lock = NSLock()
+    var lastShot: CGImage?
+    var lastArea = CGRect.zero
+    var base: Thumb?
+    var baseRect = CGRect.zero
+
+    func setShot(_ img: CGImage, _ area: CGRect) {
+        lock.lock(); lastShot = img; lastArea = area; lock.unlock()
+    }
+
+    func setBase(_ t: Thumb, _ rect: CGRect) {
+        lock.lock(); base = t; baseRect = rect; lock.unlock()
+    }
+
+    // watchRect is the display with the focused window, without the menu bar
+    // (its clock and status icons change on their own).
+    func watchRect() -> CGRect {
+        var anchor = CGPoint(x: CGDisplayBounds(CGMainDisplayID()).midX, y: CGDisplayBounds(CGMainDisplayID()).midY)
+        if AXIsProcessTrusted(), let app = frontmostApp() {
+            let appEl = AXUIElementCreateApplication(app.processIdentifier)
+            if let w = attr(appEl, kAXFocusedWindowAttribute), let f = frameOf(w as! AXUIElement) { anchor = center(f) }
+        }
+        let b = CGDisplayBounds(displayFor(point: anchor))
+        return CGRect(x: b.minX, y: b.minY + 40, width: b.width, height: max(40, b.height - 40))
+    }
+
+    func thumb(_ rect: CGRect, _ args: [String: Any]) async throws -> Thumb {
+        let displayID = displayFor(point: center(rect))
+        let bounds = CGDisplayBounds(displayID)
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
+            throw PilotError("no display to capture")
+        }
+        let config = SCStreamConfiguration()
+        config.sourceRect = CGRect(x: rect.minX - bounds.minX, y: rect.minY - bounds.minY, width: rect.width, height: rect.height)
+        config.width = 192
+        config.height = max(8, Int(192 * rect.height / max(rect.width, 1)))
+        config.showsCursor = false
+        let img = try await SCScreenshotManager.captureImage(contentFilter: captureFilter(content, display, args), configuration: config)
+        return Thumb.make(img, cols: 48, rows: max(4, Int(48 * rect.height / max(rect.width, 1))))
+    }
+}
+
+let steady = Steady()
+
+func handleSteady(_ id: Any?, _ cmd: String, _ args: [String: Any]) -> Bool {
+    func num(_ k: String) -> Double? { (args[k] as? NSNumber)?.doubleValue }
+    switch cmd {
+    case "settle.mark":
+        guard CGPreflightScreenCaptureAccess() else { reply(id, ["ok": false]); return true }
+        let rect = steady.watchRect()
+        Task {
+            do {
+                let t = try await steady.thumb(rect, args)
+                steady.setBase(t, rect)
+                reply(id, ["ok": true])
+            } catch { reply(id, ["ok": false]) }
+        }
+    case "settle":
+        steady.lock.lock(); let base = steady.base; let rect = steady.baseRect; steady.base = nil; steady.lock.unlock()
+        guard let base = base else { reply(id, ["ok": false]); return true }
+        let quiet = (num("quietMs") ?? 200) / 1000, maxWait = (num("maxMs") ?? 900) / 1000
+        Task {
+            let t0 = Date()
+            var prev: Thumb? = nil, cur = base
+            var stillSince: Date? = nil
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            while true {
+                guard let t = try? await steady.thumb(rect, args) else { break }
+                cur = t
+                let now = Date()
+                if let p = prev, p.changed(t) <= 1 {
+                    if stillSince == nil { stillSince = now }
+                    // Nothing changed yet: give a slow app a little longer to react.
+                    let need = base.changed(t) > 0 ? quiet : max(quiet, 0.45)
+                    if now.timeIntervalSince(stillSince!) >= need { break }
+                } else {
+                    stillSince = nil
+                }
+                prev = t
+                if now.timeIntervalSince(t0) >= maxWait { break }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            reply(id, ["ok": true, "changed": base.changed(cur), "total": cur.px.count, "ms": Int(Date().timeIntervalSince(t0) * 1000)])
+        }
+    case "patch":
+        guard let x = num("x"), let y = num("y") else { fail(id, "patch needs x and y"); return true }
+        steady.lock.lock(); let shot = steady.lastShot; let area = steady.lastArea; steady.lock.unlock()
+        guard let shot = shot, area.width > 0 else { reply(id, ["ok": false]); return true }
+        let rect = CGRect(x: x - 32, y: y - 18, width: 64, height: 36).intersection(area)
+        guard !rect.isNull, rect.width >= 8, rect.height >= 8 else { reply(id, ["ok": false]); return true }
+        let sx = CGFloat(shot.width) / area.width, sy = CGFloat(shot.height) / area.height
+        let crop = CGRect(x: (rect.minX - area.minX) * sx, y: (rect.minY - area.minY) * sy, width: rect.width * sx, height: rect.height * sy)
+        guard let then = shot.cropping(to: crop) else { reply(id, ["ok": false]); return true }
+        captureRegion(rect, scale: sx, args: args) { r in
+            guard case .success(let (now, _)) = r else { reply(id, ["ok": false]); return }
+            let a = Thumb.make(then, cols: 16, rows: 10), b = Thumb.make(now, cols: 16, rows: 10)
+            // The pointer may sit on the spot in one picture and not the
+            // other; it covers well under a third of the cells.
+            let changed = a.changed(b, by: 24)
+            reply(id, ["ok": true, "same": changed * 10 < a.px.count * 3, "changed": changed])
+        }
+    case "shotRegion":
+        guard let r = args["rect"] as? [NSNumber], r.count == 4 else { fail(id, "shotRegion needs rect"); return true }
+        let rect = CGRect(x: r[0].doubleValue, y: r[1].doubleValue, width: r[2].doubleValue, height: r[3].doubleValue)
+        captureRegion(rect, scale: CGFloat(num("scale") ?? 2), args: args) { res in
+            switch res {
+            case .failure(let e): fail(id, e.message)
+            case .success(let (img, region)):
+                let path = NSTemporaryDirectory() + "owlbright-zoom-\(UUID().uuidString).jpg"
+                guard let data = NSBitmapImageRep(cgImage: img).representation(using: .jpeg, properties: [.compressionFactor: 0.8]),
+                      (try? data.write(to: URL(fileURLWithPath: path))) != nil else { fail(id, "couldn't save the close-up"); return }
+                reply(id, ["path": path, "width": img.width, "height": img.height,
+                           "rect": [region.minX, region.minY, region.width, region.height]])
+            }
+        }
+    case "ui.permhelp":
+        let pane = (args["pane"] as? String) ?? "accessibility"
+        DispatchQueue.main.async {
+            if permHelp == nil { permHelp = PermHelp() }
+            permHelp.show(pane: pane)
+            reply(id, [:])
+        }
+    case "ui.permhelp.hide":
+        DispatchQueue.main.async { permHelp?.hide(); reply(id, [:]) }
+    default:
+        return false
+    }
+    return true
+}
+
+// Typing checks the keyboard focus again every 20 characters, so a pop-up,
+// a notification or a new window that takes focus mid-word doesn't get the
+// rest of the text.
+
+struct FocusMark {
+    let pid: pid_t?
+    let el: AXUIElement?
+    let role: String
+    let frame: CGRect?
+
+    static func now() -> FocusMark {
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        var el: AXUIElement? = nil
+        if AXIsProcessTrusted(), let f = attr(systemWide, kAXFocusedUIElementAttribute), CFGetTypeID(f) == AXUIElementGetTypeID() {
+            el = (f as! AXUIElement)
+        }
+        return FocusMark(pid: pid, el: el, role: el.map { attrString($0, kAXRoleAttribute) } ?? "", frame: el.flatMap { frameOf($0) })
+    }
+
+    // check throws when the focus is no longer where typing started.
+    func check(typed: Int, of total: Int) throws {
+        if focusedIsSecure() {
+            throw PilotError("the keyboard focus moved to a password field after \(typed) of \(total) characters, so typing stopped. Owlbright never types passwords")
+        }
+        let now = FocusMark.now()
+        if let p = pid, let q = now.pid, p != q {
+            let name = NSRunningApplication(processIdentifier: q)?.localizedName ?? "another app"
+            throw PilotError("\(name) came to the front after \(typed) of \(total) characters, so typing stopped before the rest went there. Look at the screen again")
+        }
+        guard let a = el, let b = now.el else { return }
+        if CFEqual(a, b) { return }
+        // Browsers can hand out a new reference for the same field: the same
+        // role in the same place counts as the same field.
+        if now.role == role, let f = frame, let g = now.frame, abs(f.minX - g.minX) < 4, abs(f.minY - g.minY) < 4 { return }
+        throw PilotError("the keyboard focus moved to another place after \(typed) of \(total) characters, so typing stopped. Look at the screen again")
+    }
+}
+
+// isSecretField: fields for one-time codes, PINs, card numbers, recovery
+// phrases and keys, treated like password fields.
+enum Secrets {
+    static let re = try! NSRegularExpression(pattern: #"(?i)\b(one[- ]?time (pass)?code|otp|2fa|two[- ]factor|verification code|security code|pin( code)?|passcode|cvv|cvc|csc|card number|credit card|debit card|seed phrase|recovery (phrase|key|code)|secret key|private key|api key|access token|auth token)\b"#)
+    static let textRoles: Set<String> = ["AXTextField", "AXComboBox", "AXSearchField"]
+
+    static func matches(_ s: String) -> Bool {
+        !s.isEmpty && re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
+    }
+
+    static func isSecretField(_ el: AXUIElement) -> Bool {
+        guard textRoles.contains(attrString(el, kAXRoleAttribute)) else { return false }
+        for a in [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute, kAXIdentifierAttribute as String, kAXHelpAttribute] {
+            if matches(attrString(el, a as String)) { return true }
+        }
+        if let t = attr(el, kAXTitleUIElementAttribute), CFGetTypeID(t) == AXUIElementGetTypeID(), matches(attrString(t as! AXUIElement, kAXValueAttribute)) {
+            return true
+        }
+        return false
+    }
+}
+
+// End of speech by meaning. A complete short command ("scroll down",
+// "click 3") is sent after a short pause; words that can't be the end
+// ("click", an open quote, "and") wait much longer; answers like "yes" are
+// quick. Kept free of audio code so --selftest can check it.
+enum SpeechBoundary {
+    static let quick: Set<String> = ["yes", "yeah", "yep", "no", "nope", "stop", "allow", "skip", "cancel", "ok", "okay", "allow all", "go ahead", "do it", "don't"]
+    static let trailing: Set<String> = ["and", "then", "to", "with", "the", "a", "an", "for", "of", "in", "on", "that", "but", "or", "so", "my", "from", "into", "called", "named", "about", "at", "also", "um", "uh", "like",
+                                        "wait", "actually", "mean", "instead", "sorry", "no"]
+    static let loneVerbs: Set<String> = ["click", "open", "type", "press", "go", "search", "find", "write", "send", "select", "show", "make", "create", "add", "delete", "move", "copy", "paste", "close", "scroll", "put", "set", "change", "reply", "email", "call", "tell", "say", "drag"]
+    static let command = try! NSRegularExpression(pattern: #"^(scroll (up|down|left|right)( a bit| a little| more)?|(a bit|a little|a lot) more|more|next tab|previous tab|close (the |this )?tab|new tab|go back|go forward|show numbers|hide numbers|(click|tap) (on )?\d+|press (cmd|command|ctrl|control|option|alt|shift|return|enter|escape|esc|tab|space|delete|up|down|left|right)(\+\w+)*|undo|redo|copy|paste|select all|page (up|down)|zoom (in|out)|background mode|foreground mode)$"#)
+    static let dictation: Set<String> = ["type", "write", "note", "email", "message", "reply", "tell", "say", "draft"]
+
+    static func clean(_ t: String) -> String {
+        t.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+    }
+
+    static func unfinished(_ t: String) -> Bool {
+        let quotes = t.filter { $0 == "\"" }.count
+        if quotes % 2 == 1 { return true }
+        if t.contains("“") && !t.contains("”") { return true }
+        let words = clean(t).split(separator: " ")
+        return words.count == 1 && loneVerbs.contains(String(words[0]))
+    }
+
+    // pause is how long the user must be quiet before the words are sent.
+    static func pause(_ t: String) -> TimeInterval {
+        let lower = clean(t)
+        if lower.isEmpty { return 1.6 }
+        if quick.contains(lower) { return 0.7 }
+        if unfinished(t) { return 4.0 }
+        let words = lower.split(separator: " ")
+        if t.trimmingCharacters(in: .whitespaces).hasSuffix(",") || (words.last.map { trailing.contains(String($0)) } ?? false) { return 2.6 }
+        if command.firstMatch(in: lower, range: NSRange(lower.startIndex..., in: lower)) != nil { return 0.45 }
+        if words.count > 2, let w = words.first, dictation.contains(String(w)) { return 2.0 }
+        return 1.6
+    }
+
+    // cap: with no new words for this long, send anyway (music or a TV can
+    // keep the sound level up). Longer when the words can't be the end.
+    static func cap(_ t: String) -> TimeInterval { unfinished(t) ? 7 : 4 }
+}
+
+// Onset: a turn starts only after about 40 ms of sound clearly over the
+// room's noise, so a single click or tap doesn't count as speech. Once
+// someone is talking, a lower level keeps it going.
+struct Onset {
+    var floorDB: Float = -60
+    var run = 0
+    var talkingUntil: Double = 0
+
+    // feed takes one buffer of samples and says whether it holds speech.
+    mutating func feed(_ samples: UnsafePointer<Float>, count n: Int, rate: Double) -> Bool {
+        let win = max(1, Int(rate / 100)) // 10 ms
+        var speech = false
+        let now = CFAbsoluteTimeGetCurrent()
+        var i = 0
+        while i < n {
+            let m = min(win, n - i)
+            var sum: Float = 0
+            for k in 0..<m { let v = samples[i + k]; sum += v * v }
+            let db = 10 * log10(max(sum / Float(m), 1e-10))
+            floorDB = db < floorDB ? floorDB + (db - floorDB) * 0.3 : floorDB + 0.002
+            let talking = now < talkingUntil
+            let loud = db > max(floorDB + (talking ? 8 : 12), -55)
+            run = loud ? run + 1 : 0
+            if loud && (talking || run >= 4) {
+                speech = true
+                talkingUntil = now + 0.4
+            }
+            i += m
+        }
+        return speech
+    }
+}
+
+// Permission help: a small panel beside System Settings with Owlbright
+// Pilot's icon to drag into the list, and a reset button for when the
+// switch is on but macOS doesn't see it.
+
+final class DragTile: NSView, NSDraggingSource {
+    let url = Bundle.main.bundleURL
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSWorkspace.shared.icon(forFile: url.path).draw(in: bounds.insetBy(dx: 4, dy: 4))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        item.setDraggingFrame(bounds, contents: NSWorkspace.shared.icon(forFile: url.path))
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+}
+
+final class PermHelp: NSObject {
+    var panel: NSPanel?
+    var timer: Timer?
+    var pane = "accessibility"
+    let label = NSTextField(wrappingLabelWithString: "")
+
+    func granted() -> Bool { pane == "screen" ? CGPreflightScreenCaptureAccess() : AXIsProcessTrusted() }
+
+    func show(pane: String) {
+        self.pane = pane
+        if panel == nil { build() }
+        let what = pane == "screen" ? "Screen & System Audio Recording" : "the list"
+        label.stringValue = "Drag Owlbright Pilot into \(what), then turn its switch on.\nAlready on but not working? Reset and reopen."
+        place()
+        panel?.orderFrontRegardless()
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            if self.granted() { self.hide(); emit("perm_granted", ["pane": self.pane]); return }
+            self.place()
+        }
+    }
+
+    func hide() {
+        timer?.invalidate(); timer = nil
+        panel?.orderOut(nil)
+    }
+
+    func build() {
+        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 96), styleMask: [.titled, .closable, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: false)
+        p.title = "Owlbright Pilot"
+        p.level = .floating
+        p.isFloatingPanel = true
+        p.hidesOnDeactivate = false
+        let v = NSView(frame: p.contentView!.bounds)
+        let tile = DragTile(frame: NSRect(x: 12, y: 16, width: 64, height: 64))
+        tile.toolTip = "Drag this into the list in System Settings"
+        label.frame = NSRect(x: 88, y: 40, width: 260, height: 44)
+        label.font = .systemFont(ofSize: 12)
+        let reset = NSButton(title: "Reset and reopen", target: self, action: #selector(resetTapped))
+        reset.bezelStyle = .rounded
+        reset.frame = NSRect(x: 84, y: 8, width: 150, height: 28)
+        v.addSubview(tile); v.addSubview(label); v.addSubview(reset)
+        p.contentView = v
+        panel = p
+    }
+
+    @objc func resetTapped() {
+        hide()
+        emit("perm_reset", ["pane": pane])
+    }
+
+    // place puts the panel just below the System Settings window, or at the
+    // top right of the screen when that window isn't found.
+    func place() {
+        guard let p = panel, let screen = NSScreen.main else { return }
+        var target = NSPoint(x: screen.visibleFrame.maxX - p.frame.width - 20, y: screen.visibleFrame.maxY - p.frame.height - 20)
+        if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            for w in list where (w[kCGWindowOwnerName as String] as? String) == "System Settings" && ((w[kCGWindowLayer as String] as? Int) ?? 0) == 0 {
+                if let bd = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: bd) {
+                    // CG windows count down from the top of the main screen; AppKit up from the bottom.
+                    let top = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
+                    target = NSPoint(x: r.minX, y: top - r.maxY - p.frame.height - 8)
+                    if target.y < screen.visibleFrame.minY { target.y = top - r.maxY + 8 }
+                }
+                break
+            }
+        }
+        p.setFrameOrigin(target)
+    }
+}
+
+var permHelp: PermHelp! = nil
+
+// --selftest checks the parts that don't need a screen or a microphone.
+func runSelfTest() -> Never {
+    var bad = 0
+    func expect(_ ok: Bool, _ what: String) {
+        print((ok ? "ok   " : "FAIL ") + what)
+        if !ok { bad += 1 }
+    }
+    let p = SpeechBoundary.pause
+    expect(p("scroll down") < 0.6, "a complete short command ends fast")
+    expect(p("click 3") < 0.6, "click with a number ends fast")
+    expect(p("yes") == 0.7, "yes is quick")
+    expect(p("click") >= 4, "a lone verb waits")
+    expect(p("type \"hello") >= 4, "an open quote waits")
+    expect(p("open Mail and") == 2.6, "a trailing and waits")
+    expect(p("make a note with my shopping list") == 1.6, "a normal sentence keeps the default")
+    expect(p("write an email to Sam about the trip") == 2.0, "dictation gets longer")
+    expect(SpeechBoundary.cap("click") == 7, "unfinished words wait longer before sending anyway")
+    expect(Secrets.matches("Verification code"), "verification code is secret")
+    expect(Secrets.matches("Card number"), "card number is secret")
+    expect(Secrets.matches("Enter PIN"), "PIN is secret")
+    expect(!Secrets.matches("Search pins"), "pins is not a PIN")
+    expect(!Secrets.matches("Subject"), "subject is not secret")
+    let a = Thumb(px: [UInt8](repeating: 100, count: 160), cols: 16, rows: 10)
+    var b = a; b.px[3] = 108
+    expect(a.changed(b) == 0, "a small flicker is not a change")
+    b.px[4] = 200
+    expect(a.changed(b) == 1, "a real change counts")
+    var o = Onset()
+    var quiet = [Float](repeating: 0.0005, count: 4410)
+    var click = quiet; for i in 0..<300 { click[i] = 0.5 }
+    var voice = quiet; for i in 0..<2205 { voice[i] = 0.2 * sin(Float(i) / 3) }
+    _ = quiet.withUnsafeBufferPointer { o.feed($0.baseAddress!, count: $0.count, rate: 44100) }
+    expect(!click.withUnsafeBufferPointer { o.feed($0.baseAddress!, count: $0.count, rate: 44100) }, "a 7 ms click is not speech")
+    expect(voice.withUnsafeBufferPointer { o.feed($0.baseAddress!, count: $0.count, rate: 44100) }, "50 ms of voice is speech")
+    quiet[0] = 0
+    print(bad == 0 ? "all passed" : "\(bad) failed")
+    exit(bad == 0 ? 0 : 1)
+}

@@ -21,6 +21,7 @@ type pilotArgsMore struct {
 	Width      float64     `json:"width"`
 	Height     float64     `json:"height"`
 	Points     [][]float64 `json:"points"`
+	Target     string      `json:"target"`
 	Until      string      `json:"until"`
 	Match      string      `json:"match"`
 	Every      float64     `json:"every"`

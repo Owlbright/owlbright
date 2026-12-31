@@ -74,6 +74,9 @@ func (g *pilotAgent) resolveDescribed(ctx context.Context, rawArgs string, a *pi
 	if !ok {
 		return fmt.Sprintf("The click finder couldn't find %q on the screen. Use look to check the screen, or describe it another way.", clipText(desc, 60))
 	}
+	if rx, ry, ok := g.zoomRefine(ctx, desc, x, y); ok {
+		x, y = rx, ry
+	}
 	a.X, a.Y = x, y
 	return ""
 }

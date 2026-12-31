@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -55,20 +53,10 @@ func (c *ChatService) streamTools(ctx context.Context, ep Endpoint, opt chatOpti
 		body["tools"] = defs
 	}
 	adaptOpenAI(ep, body)
-	payload, _ := json.Marshal(body)
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	req, err := http.NewRequestWithContext(sctx, "POST", strings.TrimRight(ep.BaseURL, "/")+"/chat/completions", bytes.NewReader(payload))
-	if err != nil {
-		return modelTurn{}, 0, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
-	if ep.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+ep.APIKey)
-	}
 	start := time.Now()
-	resp, err := c.client.Do(req)
+	resp, err := postChat(sctx, c.client, ep, body, true)
 	if err != nil {
 		if ctx.Err() != nil {
 			return modelTurn{}, 0, ctx.Err()

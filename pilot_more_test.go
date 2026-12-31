@@ -816,3 +816,31 @@ func TestLmsPercent(t *testing.T) {
 		t.Fatal("no percent expected")
 	}
 }
+
+func TestFirstCallIgnoresTextAfterJSON(t *testing.T) {
+	c, ok := firstCall(modelTurn{Content: "{\"name\":\"click\",\"arguments\":{\"id\":3}}\nThat should open it."})
+	if !ok || c.Function.Name != "click" || !strings.Contains(c.Function.Arguments, "3") {
+		t.Fatal(c, ok)
+	}
+}
+
+func TestPostChatDropsRejectedField(t *testing.T) {
+	var seen []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		seen = append(seen, b)
+		if _, ok := b["reasoning_effort"]; ok {
+			w.WriteHeader(400)
+			_, _ = w.Write([]byte(`{"error":"Unrecognized request argument supplied: reasoning_effort"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"hi"}}]}`))
+	}))
+	defer srv.Close()
+	resp, err := postChat(context.Background(), http.DefaultClient, Endpoint{BaseURL: srv.URL}, map[string]any{"model": "m", "reasoning_effort": "none"}, false)
+	if err != nil || resp.StatusCode != 200 || len(seen) != 2 {
+		t.Fatal(err, len(seen))
+	}
+	resp.Body.Close()
+}

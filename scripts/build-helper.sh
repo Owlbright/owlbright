@@ -24,3 +24,6 @@ if [ "$SHORT" != "1.0" ]; then
 fi
 cp build/darwin/iconfile.icns "$HELPER/Contents/Resources/iconfile.icns" 2>/dev/null || true
 xcrun swiftc -O pilot/pilot.swift -o "$HELPER/Contents/MacOS/Owlbright Pilot"
+# Check the parts that need no screen or microphone (end of speech, secret
+# fields, change detection). A failure stops the build.
+"$HELPER/Contents/MacOS/Owlbright Pilot" --selftest >/dev/null || { "$HELPER/Contents/MacOS/Owlbright Pilot" --selftest; echo "Pilot helper self-test failed" >&2; exit 1; }

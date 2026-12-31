@@ -69,11 +69,16 @@ type pilotExtras struct {
 	finalDone  bool
 	// doneProof refuses one done that came right after an action, or after
 	// an action that left the screen unchanged, and asks for a look first.
-	doneProof    bool
-	proofAsked   bool
-	turnActed    bool // an action ran in this model turn
-	lastStill    bool // the last acting step left the screen unchanged
-	refusedTurns int  // turns in a row in which every action was refused
+	doneProof  bool
+	proofAsked bool
+	turnActed  bool // an action ran in this model turn
+	lastStill  bool // the last acting step left the screen unchanged
+	// dead holds actions that changed nothing, refused again on the same
+	// screen; turnHalt makes the rest of a turn wait for a new look.
+	dead         map[string]deadAction
+	turnHalt     string
+	missed       map[string]string // action -> the screen it last did nothing on
+	refusedTurns int               // turns in a row in which every action was refused
 	actCount     int
 	// actions are the actions done so far, for saving as a workflow.
 	actions []PilotAction

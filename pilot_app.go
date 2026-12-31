@@ -82,8 +82,8 @@ type helperEvent struct {
 	PCM  string `json:"pcm"`
 	Rate int    `json:"rate"`
 	// Wav is a recording of a finished utterance, for the careful whisper pass.
-	Wav string `json:"wav"`
-	Mode   string `json:"mode"`
+	Wav  string `json:"wav"`
+	Mode string `json:"mode"`
 }
 
 type helperReply struct {
@@ -562,13 +562,37 @@ func (a *App) PilotPermissions() (PilotState, error) {
 	_, _ = h.Call(context.Background(), "permissions", nil)
 	a.pilotRefreshPermissions(h)
 	st := a.pilotState()
+	pane := ""
 	if !st.Accessibility {
+		pane = "accessibility"
 		_ = exec.Command("open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").Run()
 	} else if !st.Screen {
+		pane = "screen"
 		_ = exec.Command("open", "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture").Run()
+	}
+	if pane != "" {
+		// A small panel beside System Settings holds Pilot's icon to drag
+		// into the list and a reset button; it closes itself once allowed.
+		_, _ = h.Call(context.Background(), "ui.permhelp", map[string]any{"pane": pane})
 	}
 	a.pilotChanged()
 	return st, nil
+}
+
+// pilotPermReset runs when the user presses "Reset and reopen" beside System
+// Settings: the switch is on but macOS doesn't see it (a stale entry from an
+// older build). It clears Owlbright Pilot's own entries, restarts the helper
+// and asks again.
+func (a *App) pilotPermReset() {
+	_, _ = pilotRun("tccutil", "reset", "All", pilotBundleID)
+	a.pilot.mu.Lock()
+	h := a.pilot.helper
+	a.pilot.helper = nil
+	a.pilot.mu.Unlock()
+	if h != nil {
+		h.Close()
+	}
+	_, _ = a.PilotPermissions()
 }
 
 // PilotRecheck reads the permissions again (after the user changed them).
@@ -673,6 +697,10 @@ func (a *App) onPilotEvent(ev helperEvent) {
 		if a.ctx != nil {
 			runtime.WindowShow(a.ctx)
 		}
+	case "perm_reset":
+		go a.pilotPermReset()
+	case "perm_granted":
+		go a.PilotRecheck()
 	default:
 		a.onPilotEventMore(ev)
 	}

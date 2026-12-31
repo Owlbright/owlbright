@@ -1,0 +1,4 @@
+{"name":"dialog-first","holdout":true,"task":"close the document without saving","tree":{"app":"TextEdit","bundleId":"com.apple.TextEdit","window":"Untitled","modal":{"kind":"sheet","title":"Do you want to keep this new document?"},"nodes":[
+{"id":0,"role":"button","label":"Delete","inDialog":true,"frame":[400,300,80,24]},{"id":1,"role":"button","label":"Cancel","inDialog":true,"frame":[490,300,80,24]},
+{"id":2,"role":"button","label":"Save","inDialog":true,"frame":[580,300,80,24]},{"id":3,"role":"text area","value":"notes","frame":[100,100,800,600]}]},
+"accept":[{"tool":"click","id":0}]}

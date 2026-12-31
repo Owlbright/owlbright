@@ -174,6 +174,20 @@ func claudeParams(opt chatOptions, msgs []oaMessage, tools []ToolDef, stream boo
 		// Current models refuse a reply that starts from an assistant turn.
 		add("user", anthropic.NewBetaTextBlock("Continue."))
 	}
+	// Cache the conversation too: mark the last two user turns, so this
+	// request writes the cache up to its end and reads what the previous
+	// request wrote (Pilot's history is append-only on Claude, see
+	// pilotSetupAgent). With the system prompt that is 3 of the 4 allowed
+	// breakpoints.
+	marked := 0
+	for i := len(out) - 1; i >= 0 && marked < 2; i-- {
+		if out[i].OfUser == nil {
+			continue
+		}
+		if cacheLastBlock(out[i].OfUser.Content) {
+			marked++
+		}
+	}
 	p.Messages = out
 	if len(system) > 0 {
 		p.System = []anthropic.BetaTextBlockParam{{
@@ -476,4 +490,25 @@ func claudeModels(ep Endpoint) ([]string, error) {
 		ids = append(ids, x.id)
 	}
 	return ids, nil
+}
+
+// cacheLastBlock puts a cache breakpoint on the last block of a message that
+// can carry one.
+func cacheLastBlock(blocks []anthropic.BetaContentBlockParamUnion) bool {
+	if len(blocks) == 0 {
+		return false
+	}
+	b := &blocks[len(blocks)-1]
+	cc := anthropic.NewBetaCacheControlEphemeralParam()
+	switch {
+	case b.OfText != nil:
+		b.OfText.CacheControl = cc
+	case b.OfToolResult != nil:
+		b.OfToolResult.CacheControl = cc
+	case b.OfImage != nil:
+		b.OfImage.CacheControl = cc
+	default:
+		return false
+	}
+	return true
 }

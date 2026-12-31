@@ -1,0 +1,5 @@
+{"name":"chrome-address","task":"go to wikipedia.org","tree":{"app":"Google Chrome","bundleId":"com.google.Chrome","window":"New Tab","nodes":[
+{"id":0,"role":"tab","label":"New Tab","selected":true,"frame":[80,10,200,30]},{"id":1,"role":"button","label":"Back","frame":[10,50,24,24]},
+{"id":2,"role":"text field","label":"Address and search bar","frame":[120,50,900,28]},{"id":3,"role":"link","label":"Gmail","frame":[900,100,40,20]},
+{"id":4,"role":"text field","label":"Search Google or type a URL","frame":[400,400,600,40]}]},
+"accept":[{"tool":"open_url"},{"tool":"type_text","id":2},{"tool":"click","id":2},{"tool":"type_text","id":4},{"tool":"press_key","keys":"cmd+l"}]}

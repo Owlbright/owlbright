@@ -1,0 +1,5 @@
+{"name":"mail-compose","task":"start a new email to sam@example.com","tree":{"app":"Mail","bundleId":"com.apple.mail","window":"Inbox","nodes":[
+{"id":0,"role":"button","label":"Get Mail","frame":[200,50,30,24]},{"id":1,"role":"button","label":"Compose new message","frame":[240,50,30,24]},
+{"id":2,"role":"button","label":"Archive","frame":[280,50,30,24]},{"id":3,"role":"button","label":"Reply","frame":[320,50,30,24]},
+{"id":4,"role":"row","label":"Dana, Lunch Thursday?","frame":[20,120,300,50]},{"id":5,"role":"search field","placeholder":"Search","frame":[900,50,200,24]}]},
+"accept":[{"tool":"click","id":1},{"tool":"press_key","keys":"cmd+n"},{"tool":"mail_draft"}]}

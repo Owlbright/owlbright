@@ -31,6 +31,8 @@ type fakePilotIO struct {
 	filled  string // answer for "filledCells", like "3|Budget"
 	note    string // answer for "appendNote": ok|name, none or many
 	recheck string // JSON answer for "recheck"
+	// answers gives fixed JSON answers by command (settle, patch, ownerAt...).
+	answers map[string]string
 }
 
 func (f *fakePilotIO) Call(ctx context.Context, cmd string, args map[string]any) (json.RawMessage, error) {
@@ -43,6 +45,9 @@ func (f *fakePilotIO) Call(ctx context.Context, cmd string, args map[string]any)
 	f.args = append(f.args, args)
 	if msg, ok := f.fail[cmd]; ok {
 		return nil, errors.New(msg)
+	}
+	if a, ok := f.answers[cmd]; ok {
+		return json.RawMessage(a), nil
 	}
 	switch cmd {
 	case "tree":

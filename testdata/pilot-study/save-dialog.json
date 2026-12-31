@@ -1,0 +1,4 @@
+{"name":"save-dialog","task":"save this document as Report in Documents","tree":{"app":"TextEdit","bundleId":"com.apple.TextEdit","window":"Untitled","nodes":[
+{"id":0,"role":"text area","value":"Quarterly report draft","focused":true,"frame":[100,100,800,600]},{"id":1,"role":"menu bar item","label":"File","frame":[100,0,40,24]},
+{"id":2,"role":"button","label":"close button","frame":[10,10,14,14]}]},
+"accept":[{"tool":"save_file"},{"tool":"press_key","keys":"cmd+s"}]}

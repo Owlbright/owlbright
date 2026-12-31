@@ -1,0 +1,5 @@
+{"name":"notes-new","task":"make a new note","tree":{"app":"Notes","bundleId":"com.apple.Notes","window":"Notes","nodes":[
+{"id":0,"role":"button","label":"New Note","frame":[300,60,30,24]},{"id":1,"role":"search field","placeholder":"Search","frame":[900,60,200,24]},
+{"id":2,"role":"row","label":"Groceries","frame":[20,120,260,40]},{"id":3,"role":"row","label":"Trip ideas","frame":[20,160,260,40]},
+{"id":4,"role":"button","label":"Delete","frame":[340,60,30,24]},{"id":5,"role":"text area","value":"Milk, eggs","frame":[300,100,700,600]}]},
+"accept":[{"tool":"click","id":0},{"tool":"press_key","keys":"cmd+n"},{"tool":"new_note"}]}

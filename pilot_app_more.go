@@ -41,6 +41,13 @@ func (a *App) pilotSetupAgent(g *pilotAgent, cfg PilotConfig, h *pilotHelper, ep
 	g.prefs = cfg.Preferences
 	g.finalCheck = true
 	g.doneProof = true
+	if ep.Kind == "anthropic" {
+		// Claude caches the conversation (claude.go marks the newest turns),
+		// so keep history append-only until it gets long; trimming old screens
+		// every step would change the prefix and miss the cache each time.
+		// Local models stay on trimming: measured faster there.
+		g.budget = 60000
+	}
 	g.remember = a.pilotRemember
 	g.setMode = a.PilotSetMode
 	m := &a.pilot
