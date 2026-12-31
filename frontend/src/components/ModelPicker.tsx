@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Endpoint } from "../types";
+import type { Endpoint, ServerStatus } from "../types";
 import { api, errText } from "../api";
 
 interface Props {
@@ -8,9 +8,15 @@ interface Props {
   model: string;
   onChange: (endpointId: string, model: string) => void;
   refreshKey: number; // bump to reload model lists (e.g. when the server becomes ready)
+  status?: ServerStatus | null; // the ds4 server, shown in its own group
 }
 
-export default function ModelPicker({ endpoints, endpointId, model, onChange, refreshKey }: Props) {
+const SERVER_LABEL: Record<string, string> = { stopped: "Stopped", starting: "Loading model", ready: "Ready", external: "Ready", error: "Error" };
+
+export default function ModelPicker({ endpoints, endpointId, model, onChange, refreshKey, status }: Props) {
+  const [showLog, setShowLog] = useState(false);
+  const [log, setLog] = useState("");
+  const [serverErr, setServerErr] = useState("");
   const [open, setOpen] = useState(false);
   const [models, setModels] = useState<Record<string, string[] | string>>({});
   const box = useRef<HTMLDivElement>(null);
@@ -34,13 +40,34 @@ export default function ModelPicker({ endpoints, endpointId, model, onChange, re
     }
   }, [open, endpoints, refreshKey]);
 
+  useEffect(() => {
+    if (!open || !showLog) return;
+    const load = () => api.serverLog().then(setLog).catch(() => {});
+    load();
+    const t = setInterval(load, 2000);
+    return () => clearInterval(t);
+  }, [open, showLog]);
+
   const ep = endpoints.find((e) => e.id === endpointId);
   const label = ep ? (model ? `${ep.name} · ${model}` : ep.name) : "Choose a model";
+  const st = status?.state;
+  // Only the chosen engine's state matters on the button: say so when ds4 isn't ready.
+  const busy = ep?.managed && st && st !== "ready" && st !== "external" ? SERVER_LABEL[st] : "";
+  const server = async (fn: () => Promise<void>) => {
+    setServerErr("");
+    try {
+      await fn();
+    } catch (e) {
+      setServerErr(errText(e));
+    }
+  };
 
   return (
     <div className="model-picker no-drag" ref={box}>
       <button className="model-btn" onClick={() => setOpen(!open)}>
+        {busy && <span className={`server-dot ${st}`} />}
         {label}
+        {busy && <span className="muted"> · {busy}</span>}
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m6 9 6 6 6-6" /></svg>
       </button>
       {open && (
@@ -50,6 +77,21 @@ export default function ModelPicker({ endpoints, endpointId, model, onChange, re
             return (
               <div key={e.id} className="picker-group">
                 <div className="picker-head">{e.name}</div>
+                {e.managed && status && (
+                  <div className="picker-server">
+                    <span className={`server-dot ${st}`} />
+                    <span className="grow small">{status.message || SERVER_LABEL[st ?? "stopped"]}</span>
+                    {(st === "stopped" || st === "error") && (
+                      <button className="link small" onClick={() => server(api.startServer)}>Start</button>
+                    )}
+                    {(st === "starting" || st === "ready") && (
+                      <button className="link small" onClick={() => server(api.stopServer)}>Stop</button>
+                    )}
+                    <button className="link small" onClick={() => setShowLog(!showLog)}>{showLog ? "Hide log" : "Log"}</button>
+                  </div>
+                )}
+                {e.managed && serverErr && <div className="picker-note err">{serverErr}</div>}
+                {e.managed && showLog && <pre className="log">{log || "(no log yet)"}</pre>}
                 <button
                   className={"picker-item" + (e.id === endpointId && !model ? " active" : "")}
                   onClick={() => { onChange(e.id, ""); setOpen(false); }}

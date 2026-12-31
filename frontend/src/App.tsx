@@ -24,7 +24,6 @@ import Sidebar from "./components/Sidebar";
 import MessageView, { answerOf, BranchSwitch } from "./components/MessageView";
 import Composer, { type ComposerHandle } from "./components/Composer";
 import SettingsModal, { type Tab } from "./components/SettingsModal";
-import ServerPill from "./components/ServerPill";
 import ModelPicker from "./components/ModelPicker";
 import ToolsMenu from "./components/ToolsMenu";
 import CompareMenu, { targetLabel, type Target } from "./components/CompareMenu";
@@ -845,7 +844,7 @@ export default function App() {
       <main className="main">
         <header className={"topbar drag" + (collapsed ? " wide-pad" : "")}>
           <div className="row gap0 no-drag">
-            <ModelPicker endpoints={settings.endpoints} endpointId={settings.activeEndpoint} model={settings.activeModel} onChange={(e, m) => void saveSettings({ ...settings, activeEndpoint: e, activeModel: m })} refreshKey={refreshKey} />
+            <ModelPicker endpoints={settings.endpoints} endpointId={settings.activeEndpoint} model={settings.activeModel} onChange={(e, m) => void saveSettings({ ...settings, activeEndpoint: e, activeModel: m })} refreshKey={refreshKey} status={settings.endpoints.some((e) => e.managed) ? status : null} />
             {currentProject && (
               <button className="project-chip" onClick={() => setProjectModal({ project: currentProject })} title="Edit project">
                 <FolderIcon /> {currentProject.name}
@@ -868,7 +867,6 @@ export default function App() {
               <span>Search and commands</span>
               <kbd>⌘K</kbd>
             </button>
-            {settings.endpoints.some((e) => e.managed) && <ServerPill status={status} />}
           </div>
         </header>
         <UpdateNotice />
