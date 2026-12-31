@@ -53,6 +53,9 @@ type pilotNode struct {
 	// InDialog is set for elements inside a dialog or pop-up on the page,
 	// such as Gmail's compose window.
 	InDialog bool `json:"inDialog"`
+	// OCR marks text read from the screen image, for apps whose
+	// accessibility tree is thin; it is clicked at its center.
+	OCR bool `json:"ocr,omitempty"`
 }
 
 type pilotTree struct {
@@ -70,6 +73,10 @@ type pilotTree struct {
 		Kind  string `json:"kind"` // sheet or dialog
 		Title string `json:"title"`
 	} `json:"modal"`
+
+	// Hidden is set when the privacy settings keep Pilot out of the app in
+	// front: nothing in it was read.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 type pilotShot struct {
@@ -133,6 +140,14 @@ type pilotAgent struct {
 	lastModelMs int64
 	screenSig   string
 	lastDesc    string
+
+	// askRect and askLabel describe what the pending approval is about, so
+	// the approval card can show a picture of it.
+	askRect  []int
+	askLabel string
+	// ground finds a described control on a screenshot with a small vision
+	// model (click_described); nil when no click finder model is set.
+	ground func(ctx context.Context, img []byte, w, h int, description string) (string, error)
 }
 
 const pilotSystem = `You are Pilot, an assistant that uses apps on the user's Mac to finish a task for them.
@@ -388,6 +403,11 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 	tools, system := pilotAllTools(g.extra), pilotSystem
 	if g.show {
 		tools, system = pilotShowToolDefs(), pilotShowSystem
+	} else if g.ground != nil {
+		tools = append(tools, clickDescribedDef())
+	}
+	if handled, msg, err := g.numberCommand(ctx, task); handled {
+		return msg, err
 	}
 	msgs := []oaMessage{{Role: "system", Content: strp(system)}}
 	// The element list is usually enough; screenshots are taken when it isn't.
@@ -464,7 +484,7 @@ func (g *pilotAgent) Run(ctx context.Context, task, earlier string) (string, err
 			lead.WriteString("Task: " + task + "\n")
 			lead.WriteString("Now: " + g.now().Format("Monday 2 January 2006, 15:04") + "\n\n")
 			if g.spoken {
-				lead.WriteString("The user said this out loud, and speech recognition can mishear words. If a word doesn't fit (\"gross spending\" in a grocery budget), use the likely meaning.\n\n")
+				lead.WriteString("The user said this out loud, and speech recognition can mishear words. If a word doesn't fit (\"gross spending\" in a grocery budget), use the likely meaning. If they corrected themselves (\"no wait\", \"actually\", \"I mean\"), the last version wins.\n\n")
 			}
 			if opened != "" {
 				lead.WriteString(opened + "\n\n")
@@ -780,7 +800,7 @@ func pruneObservations(msgs []oaMessage) {
 func (g *pilotAgent) observe(ctx context.Context) ([]any, error) {
 	g.tree = nil
 	var b strings.Builder
-	raw, err := g.io.Call(ctx, "tree", map[string]any{"maxNodes": 160})
+	raw, err := g.io.Call(ctx, "tree", g.privacyArgs(map[string]any{"maxNodes": 160}))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, err
@@ -796,11 +816,23 @@ func (g *pilotAgent) observe(ctx context.Context) ([]any, error) {
 			return nil, fmt.Errorf("couldn't read the helper's answer: %w", err)
 		}
 		g.tree = &t
+		hidden := t.Hidden || g.hiddenApp(t.App, t.BundleID)
+		ocrN := 0
+		if hidden {
+			t.Hidden, t.Nodes, t.Focused = true, nil, nil
+		} else {
+			ocrN = g.addOCR(ctx, &t)
+		}
 		text := formatTree(&t, g.selfID)
+		if hidden {
+			text = g.hiddenNote(&t)
+		} else if ocrN > 0 {
+			text += ocrNote
+		}
 		sum := sha256.Sum256([]byte(text))
 		g.screenSig = hex.EncodeToString(sum[:8])
 		b.WriteString(text)
-		if len(t.Nodes) < 8 && g.cfg.Screenshots == "auto" {
+		if len(t.Nodes) < 8 && g.cfg.Screenshots == "auto" && !hidden {
 			g.wantShot = true
 		}
 	}
@@ -808,7 +840,7 @@ func (g *pilotAgent) observe(ctx context.Context) ([]any, error) {
 	shoot := g.cfg.Screenshots == "always" || (g.cfg.Screenshots == "auto" && g.wantShot)
 	g.wantShot = false
 	if shoot {
-		args := map[string]any{"maxWidth": 1280}
+		args := g.privacyArgs(map[string]any{"maxWidth": 1280})
 		if g.shotPath != "" {
 			args["path"] = g.shotPath
 		}
@@ -835,7 +867,7 @@ func (g *pilotAgent) observe(ctx context.Context) ([]any, error) {
 		}
 	}
 	text := b.String()
-	if !shoot && g.tree != nil && g.fullSig != "" && g.screenSig == g.fullSig {
+	if !shoot && g.tree != nil && !g.tree.Hidden && g.fullSig != "" && g.screenSig == g.fullSig {
 		// Same elements as the newest full list: say so instead of resending it.
 		text = fmt.Sprintf("App in front: %s\nThe screen hasn't changed since the last element list above; use the same element numbers.", orDash(g.tree.App))
 	}
@@ -949,6 +981,9 @@ func formatNode(n pilotNode) string {
 	if n.Secure {
 		flags = append(flags, "password")
 	}
+	if n.OCR {
+		flags = append(flags, "text on screen")
+	}
 	if len(flags) > 0 {
 		b.WriteString(" (" + strings.Join(flags, ", ") + ")")
 	}
@@ -972,11 +1007,10 @@ func clipText(s string, n int) string {
 }
 
 func (g *pilotAgent) node(id int) (pilotNode, bool) {
-	if g.tree == nil || id < 0 || id >= len(g.tree.Nodes) {
+	if g.tree == nil || id < 0 {
 		return pilotNode{}, false
 	}
-	n := g.tree.Nodes[id]
-	if n.ID != id {
+	if id >= len(g.tree.Nodes) || g.tree.Nodes[id].ID != id {
 		for _, m := range g.tree.Nodes {
 			if m.ID == id {
 				return m, true
@@ -984,7 +1018,7 @@ func (g *pilotAgent) node(id int) (pilotNode, bool) {
 		}
 		return pilotNode{}, false
 	}
-	return n, true
+	return g.tree.Nodes[id], true
 }
 
 type pilotArgs struct {
@@ -1035,6 +1069,13 @@ func (g *pilotAgent) act(ctx context.Context, step int, call oaToolCall) (string
 	var a pilotArgs
 	if err := json.Unmarshal([]byte(call.Function.Arguments), &a); err != nil {
 		return fmt.Sprintf("Couldn't read the arguments (%v). Send valid JSON.", err), false, "", false, nil
+	}
+	if name == "click_described" {
+		if msg := g.resolveDescribed(ctx, call.Function.Arguments, &a); msg != "" {
+			g.emit("status", msg, step, name)
+			return msg, false, "", false, nil
+		}
+		name = "click_at"
 	}
 	desc := g.describe(name, a)
 	if name == "point" {
@@ -1097,6 +1138,10 @@ func (g *pilotAgent) act(ctx context.Context, step int, call oaToolCall) (string
 		g.emit("status", refusal, step, name)
 		return refusal + " Tell the user, and call done unless the task can be finished in another app.", false, "", false, nil
 	}
+	if refusal := g.privacyRefusal(ctx, name, a); refusal != "" {
+		g.emit("status", refusal, step, name)
+		return refusal, false, "", false, nil
+	}
 
 	// Changing cells in one of the user's own spreadsheets asks once per
 	// document, whatever was allowed before (an early test set wrote into a
@@ -1121,7 +1166,9 @@ func (g *pilotAgent) act(ctx context.Context, step int, call oaToolCall) (string
 		g.markTarget(name, a, "click")
 		g.emit("ask", "Allow: "+desc+"?", step, name)
 		app := g.frontApp()
+		g.askRect, g.askLabel = g.approvalTarget(name, a)
 		ans, err := g.approve(ctx, "Allow: "+desc+"?", app)
+		g.askRect, g.askLabel = nil, ""
 		if err != nil {
 			return "", false, "", false, errPilotStopped
 		}
@@ -1674,6 +1721,9 @@ func (g *pilotAgent) do(ctx context.Context, name string, a pilotArgs) (string, 
 			return 0, fmt.Errorf("there is no element %d on this screen", *a.ID)
 		}
 		return *a.ID, nil
+	}
+	if out, handled, err := g.doOCR(ctx, name, a); handled {
+		return out, err
 	}
 	switch name {
 	case "click":

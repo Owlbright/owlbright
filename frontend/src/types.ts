@@ -233,6 +233,8 @@ export interface VoiceStatus {
   done: number;
   total: number;
   error?: string;
+  // The speech model that suits this Mac.
+  recommended?: string;
 }
 
 export interface RunResult {
@@ -343,6 +345,16 @@ export interface PilotConfig {
   neverApps?: string[];
   readAloud?: boolean;
   recipes?: PilotRecipe[];
+  // Click finder: a small vision model that finds described controls.
+  groundEndpointId?: string;
+  groundModel?: string;
+  // Seconds before an unanswered approval is skipped; 0 or missing waits.
+  approvalTimeoutSec?: number;
+  // Apps Pilot never sees (names or bundle IDs), and private mode's one app.
+  hiddenApps?: string[];
+  privateApp?: string;
+  // Turns off the careful whisper pass over spoken tasks.
+  noWhisperPass?: boolean;
 }
 
 export interface PilotRecipe {

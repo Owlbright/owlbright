@@ -52,7 +52,7 @@ let settings: Settings = {
   version: 9,
   mediaEnabled: true,
   search: {},
-  pilot: { enabled: true, endpointId: "lmstudio", model: "qwen3.8-27b", maxSteps: 200, screenshots: "auto", askBefore: "risky", thinking: "off", fastModel: "auto", handsFree: true, showMarker: true, readAloud: false, recipes: [], neverApps: ["1Password", "Bitwarden", "Passwords", "Keychain Access"] },
+  pilot: { enabled: true, endpointId: "lmstudio", model: "qwen3.8-27b", maxSteps: 200, screenshots: "auto", askBefore: "risky", thinking: "off", fastModel: "auto", handsFree: true, showMarker: true, readAloud: false, recipes: [], neverApps: ["1Password", "Bitwarden", "Passwords", "Keychain Access"], hiddenApps: ["Messages"], privateApp: "", approvalTimeoutSec: 0, groundModel: "", noWhisperPass: false },
   toolsEnabled: true,
   mcpServers: [
     { id: "builtin-web-search", name: "Web search", enabled: true, transport: "stdio", command: "uvx", args: ["duckduckgo-mcp-server"], env: {}, cwd: "", url: "", headers: {}, autoApprove: false, allowedTools: [], disabledTools: [] },

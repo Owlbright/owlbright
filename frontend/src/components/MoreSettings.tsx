@@ -89,6 +89,19 @@ export function VoiceSettings({ s, setS }: SP) {
           </select>
         </label>
       </div>
+      {vs?.recommended && (
+        <p className="muted small">
+          Recommended for this Mac: {vs.recommended === "large-v3-turbo-q5_0" ? "large-v3-turbo" : vs.recommended}
+          {vs.recommended !== v.whisperModel && (
+            <>
+              {" "}
+              <button className="link" onClick={() => setV({ whisperModel: vs.recommended! })}>
+                Use it
+              </button>
+            </>
+          )}
+        </p>
+      )}
       <p className="muted small">The microphone also needs permission: macOS asks the first time. If it was refused, allow Owlbright in System Settings → Privacy &amp; Security → Microphone. macOS Dictation (press Fn twice) works in the message box too.</p>
 
       <div className="field-label">Read aloud</div>

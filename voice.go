@@ -34,6 +34,9 @@ type VoiceStatus struct {
 	Done        int64    `json:"done"`
 	Total       int64    `json:"total"`
 	Error       string   `json:"error,omitempty"`
+
+	// Recommended is the speech model that suits this Mac's chip and memory.
+	Recommended string `json:"recommended,omitempty"`
 }
 
 type voiceState struct {
@@ -78,7 +81,7 @@ func (a *App) whisperModelPath(name string) string {
 
 func (a *App) VoiceStatus() VoiceStatus {
 	st := a.GetSettings()
-	vs := VoiceStatus{WhisperPath: findWhisper(), BrewPath: findBrew(), Model: st.Voice.WhisperModel}
+	vs := VoiceStatus{WhisperPath: findWhisper(), BrewPath: findBrew(), Model: st.Voice.WhisperModel, Recommended: thisMacWhisper()}
 	for name := range whisperModels {
 		vs.Models = append(vs.Models, name)
 	}

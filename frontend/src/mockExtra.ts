@@ -174,7 +174,7 @@ export async function mockExtra(
     }
     // ---- voice ----
     case "VoiceStatus":
-      return { whisperPath: voiceReady ? "/opt/homebrew/bin/whisper-cli" : "", brewPath: "/opt/homebrew/bin/brew", model: settings.voice.whisperModel, modelReady: voiceReady, ready: voiceReady, models: ["base", "base.en", "large-v3-turbo-q5_0", "small", "small.en", "tiny"], done: 0, total: 0 };
+      return { whisperPath: voiceReady ? "/opt/homebrew/bin/whisper-cli" : "", brewPath: "/opt/homebrew/bin/brew", model: settings.voice.whisperModel, modelReady: voiceReady, ready: voiceReady, models: ["base", "base.en", "large-v3-turbo-q5_0", "small", "small.en", "tiny"], done: 0, total: 0, recommended: "large-v3-turbo-q5_0" };
     case "SetupVoice": {
       const steps = ["Installing whisper.cpp with Homebrew…", "Downloading the base speech model…"];
       steps.forEach((b, i) => setTimeout(() => mockEvents.emit("voice:status", { whisperPath: "", brewPath: "/opt/homebrew/bin/brew", model: "base", modelReady: false, ready: false, models: [], busy: b, done: i, total: 2 }), 300 * (i + 1)));

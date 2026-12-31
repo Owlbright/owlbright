@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { isCloud, type PilotConfig, type Settings } from "../types";
 import { api } from "../api";
+import PilotPrivacySettings from "./PilotPrivacySettings";
 
 interface Props {
   settings: Settings;
@@ -137,6 +138,8 @@ export default function PilotSettings({ settings, cfg, onChange }: Props) {
         </form>
         <span className="muted small">Pilot won't click or type in these apps, even when you ask. Password managers are listed by default.</span>
       </div>
+
+      <PilotPrivacySettings settings={settings} cfg={cfg} set={set} />
 
       <div className="field-label">Speed and limits</div>
       <div className="row">
