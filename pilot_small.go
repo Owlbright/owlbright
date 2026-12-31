@@ -119,7 +119,13 @@ func engineHasModel(ctx context.Context, ep Endpoint, model string) bool {
 
 // InstallPilotSmallModel downloads the small model (if needed) and makes it
 // Pilot's click finder. It returns a download job id.
-func (a *App) InstallPilotSmallModel() (string, error) {
+func (a *App) InstallPilotSmallModel() (string, error) { return a.installSmallModel(true) }
+
+// InstallSmallModel only downloads the small model, for chat: once it is in
+// LM Studio or Ollama it shows in the model menu like any other.
+func (a *App) InstallSmallModel() (string, error) { return a.installSmallModel(false) }
+
+func (a *App) installSmallModel(forPilot bool) (string, error) {
 	st := a.PilotSmallModelStatus()
 	if st.Engine == "" {
 		return "", errors.New(st.Problem)
@@ -138,7 +144,7 @@ func (a *App) InstallPilotSmallModel() (string, error) {
 				err = a.lmsGet(ctx, st.Model, j)
 			}
 		}
-		if err == nil {
+		if err == nil && forPilot {
 			err = a.useSmallModel(ep.ID, st.Model)
 		}
 		a.finishJob(j, ctx, err)

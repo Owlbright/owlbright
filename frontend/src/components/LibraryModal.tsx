@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { DownloadJob, Endpoint, HFFile, HFRepo, InstalledModel, LibraryInfo } from "../types";
 import { api, errText, onEvent } from "../api";
 import { fmtBytes } from "../lib/format";
+import SmallModelCard from "./SmallModelCard";
 
 const SOURCE: Record<string, string> = { ds4: "ds4", lmstudio: "LM Studio", ollama: "Ollama" };
 
@@ -60,6 +61,7 @@ export default function LibraryModal({ endpoints, onClose, onUse }: { endpoints:
           {err && <div className="error small">{err}</div>}
           {tab === "installed" && info && (
             <>
+              <SmallModelCard onDone={() => void load()} />
               {info.notes.map((n) => (
                 <div key={n} className="muted small">
                   {n}

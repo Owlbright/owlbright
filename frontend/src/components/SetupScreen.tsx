@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Settings, SetupStatus } from "../types";
+import SmallModelCard from "./SmallModelCard";
 import { api, errText } from "../api";
 
 interface Props {
@@ -107,6 +108,7 @@ export default function SetupScreen({ onDone, onLibrary }: Props) {
                 </div>
               )}
               {st.advice && <p className="setup-advice">{st.advice}</p>}
+              {!st.models.some((m) => m.vision) && <SmallModelCard onDone={() => void check()} />}
               <div className="row">
                 <span className="muted small grow">This Mac has {gb(st.ramBytes)} of memory. Models up to about {gb(st.ramBytes * 0.6)} run comfortably.</span>
                 <button className="secondary" onClick={onLibrary}>

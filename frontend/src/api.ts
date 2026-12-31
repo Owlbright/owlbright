@@ -162,6 +162,7 @@ export const api = {
   downloadJobs: () => call<DownloadJob[]>("DownloadJobs"),
   pilotSmallModelStatus: () => call<PilotSmallModel>("PilotSmallModelStatus"),
   installPilotSmallModel: () => call<string>("InstallPilotSmallModel"),
+  installSmallModel: () => call<string>("InstallSmallModel"),
   cancelDownload: (id: string) => call<void>("CancelDownload", id),
   // voice
   voiceStatus: () => call<VoiceStatus>("VoiceStatus"),

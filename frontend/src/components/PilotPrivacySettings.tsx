@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { isCloud, type DownloadJob, type PilotConfig, type PilotSmallModel, type Settings } from "../types";
-import { api, errText, onEvent } from "../api";
+import { useCallback, useEffect, useState } from "react";
+import { isCloud, type PilotConfig, type Settings } from "../types";
+import { api } from "../api";
+import SmallModelCard from "./SmallModelCard";
 
 interface Props {
   settings: Settings;
@@ -24,34 +25,13 @@ export default function PilotPrivacySettings({ settings, cfg, set }: Props) {
     setNewApp("");
   };
   const ep = settings.endpoints.find((e) => e.id === groundEp);
-  const [small, setSmall] = useState<PilotSmallModel | null>(null);
-  const [job, setJob] = useState<DownloadJob | null>(null);
-  const [smallErr, setSmallErr] = useState("");
+  const [smallModel, setSmallModel] = useState<{ engine: string; model: string } | null>(null);
   useEffect(() => {
-    api.pilotSmallModelStatus().then(setSmall).catch(() => {});
+    api.pilotSmallModelStatus().then(setSmallModel).catch(() => {});
   }, []);
-  useEffect(() => {
-    if (!job || job.status !== "downloading") return;
-    return onEvent<DownloadJob>("library:job", (j) => {
-      if (j.id !== job.id) return;
-      setJob(j);
-      if (j.status === "done" && small) {
-        // The backend saved it too; keep this window's copy in step so Save doesn't undo it.
-        set({ groundEndpointId: small.engine, groundModel: small.model });
-        api.pilotSmallModelStatus().then(setSmall).catch(() => {});
-      }
-    });
-  }, [job, small, set]);
-  const getSmall = async () => {
-    setSmallErr("");
-    try {
-      const id = await api.installPilotSmallModel();
-      setJob({ id, target: "lmstudio", name: small?.name ?? "", done: 0, total: 0, status: "downloading" });
-    } catch (e) {
-      setSmallErr(errText(e));
-    }
-  };
-  const smallInUse = !!small && cfg.groundEndpointId === small.engine && cfg.groundModel === small.model;
+  const smallInUse = !!smallModel && cfg.groundEndpointId === smallModel.engine && cfg.groundModel === smallModel.model;
+  // The backend saved the choice too; keep this window's copy in step so Save doesn't undo it.
+  const smallDone = useCallback((m: { engine: string; model: string }) => set({ groundEndpointId: m.engine, groundModel: m.model }), [set]);
 
   return (
     <>
@@ -102,26 +82,7 @@ export default function PilotPrivacySettings({ settings, cfg, set }: Props) {
       </label>
 
       <div className="field-label">Click finder</div>
-      {small && (
-        <div className="row" style={{ alignItems: "center", gap: 12 }}>
-          {smallInUse ? (
-            <span className="small">Using {small.name} on this Mac.</span>
-          ) : job && job.status === "downloading" ? (
-            <span className="small">
-              Getting {small.name}
-              {job.total > 0 ? `: ${Math.round((job.done / job.total) * 100)}%` : job.message ? `: ${job.message}` : "…"}
-            </span>
-          ) : (
-            <>
-              <button type="button" className="secondary" onClick={getSmall} disabled={!!small.problem}>
-                {small.installed ? `Use ${small.name}` : `Get ${small.name} (about ${small.sizeGB} GB)`}
-              </button>
-              <span className="muted small">{small.problem || "A small vision model from Alibaba's Qwen team (Apache 2.0) that runs on this Mac. It finds things on screen and handles routine steps fast."}</span>
-            </>
-          )}
-        </div>
-      )}
-      {(smallErr || job?.status === "error") && <span className="error small">{smallErr || job?.message}</span>}
+      <SmallModelCard forPilot inUse={smallInUse} onDone={smallDone} />
       <div className="row">
         <label className="grow">
           Engine

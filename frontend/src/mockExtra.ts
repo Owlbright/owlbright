@@ -169,6 +169,7 @@ export async function mockExtra(
       return [...jobs.values()];
     case "PilotSmallModelStatus":
       return { name: "Qwen3-VL 4B", model: "qwen/qwen3-vl-4b", engine: "lmstudio", sizeGB: 3, installed: smallDone, inUse: smallDone };
+    case "InstallSmallModel":
     case "InstallPilotSmallModel": {
       const id = "small-" + Date.now();
       const job = { id, target: "lmstudio", name: "Qwen3-VL 4B", done: 0, total: 3e9, status: "downloading", message: "" };
