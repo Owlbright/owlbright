@@ -449,6 +449,16 @@ func (a *App) runPilotTask(parent context.Context, task string) PilotRun {
 	log := append([]PilotEvent{}, m.log...)
 	m.mu.Unlock()
 	r := pilotRunFrom(task, "", started.UnixMilli(), log)
+	// Questions get "stop" during the test set, which hid why a task ended:
+	// report the last question instead (stuck, or the model asking).
+	if r.Outcome == "stopped" && parent.Err() == nil {
+		for i := len(log) - 1; i >= 0; i-- {
+			if log[i].Kind == "question" {
+				r.Result = "Ended at a question: " + log[i].Text
+				break
+			}
+		}
+	}
 	if r.Ms == 0 {
 		r.Ms = time.Since(started).Milliseconds()
 	}
