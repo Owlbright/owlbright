@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { isCloud, type PilotConfig, type Settings } from "../types";
+import { cloudCompany, isCLI, isCloud, type PilotConfig, type Settings } from "../types";
 import { api } from "../api";
 
 interface Props {
@@ -60,8 +60,8 @@ export default function PilotSettings({ settings, cfg, onChange }: Props) {
         const ep = settings.endpoints.find((e) => e.id === epId);
         return ep && isCloud(ep) ? (
           <p className="muted small">
-            {ep.name} runs in the cloud: what Pilot sees on your screen, including screenshots, is sent to {ep.kind === "anthropic" ? "Anthropic" : "OpenAI"} and billed to your API
-            account.
+            {ep.name} runs in the cloud: what Pilot sees on your screen, including screenshots, is sent to {cloudCompany(ep)} and{" "}
+            {isCLI(ep) ? "counts toward your own plan." : "billed to your API account."}
           </p>
         ) : null;
       })()}

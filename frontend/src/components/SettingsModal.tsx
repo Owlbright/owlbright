@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { isCloud, type Endpoint, type MCPServerStatus, type Settings, type Theme } from "../types";
+import { cloudCompany, isCLI, isCloud, type Endpoint, type MCPServerStatus, type Settings, type Theme } from "../types";
+import CLIModelStatus from "./CLIModelSettings";
 import { applyTheme, restoreTheme } from "../theme";
 import { api, errText, newId } from "../api";
 import MCPSettings from "./MCPSettings";
@@ -182,7 +183,10 @@ export default function SettingsModal({ settings, statuses, initialTab, onClose,
 
           {tab === "endpoints" && (
             <>
-              <p className="muted small">The apps that run models on this Mac (LM Studio, Ollama, ds4), any server with an OpenAI-style API such as llama.cpp or vLLM, or Claude and OpenAI in the cloud with your own API key.</p>
+              <p className="muted small">
+                The apps that run models on this Mac (LM Studio, Ollama, ds4), any server with an OpenAI-style API such as llama.cpp or vLLM, Claude and OpenAI in the cloud with
+                your own API key, or your own Claude or ChatGPT plan through the Claude Code or Codex command line tool.
+              </p>
               {s.endpoints.map((e, i) => (
                 <div className="ep-card" key={e.id}>
                   <div className="row">
@@ -195,6 +199,7 @@ export default function SettingsModal({ settings, statuses, initialTab, onClose,
                       </button>
                     )}
                   </div>
+                  {!isCLI(e) && (
                   <label>
                     Base URL
                     <input
@@ -205,7 +210,9 @@ export default function SettingsModal({ settings, statuses, initialTab, onClose,
                     />
                     {e.managed && <span className="muted small">Follows the port on the ds4 server tab.</span>}
                   </label>
+                  )}
                   <div className="row">
+                    {!isCLI(e) && (
                     <label className="grow">
                       API key
                       <input
@@ -215,14 +222,22 @@ export default function SettingsModal({ settings, statuses, initialTab, onClose,
                         onChange={(ev) => setEp(i, { apiKey: ev.target.value })}
                       />
                     </label>
+                    )}
                     <label className="grow">
                       Default model
-                      <input className="mono" value={e.model} placeholder={isCloud(e) ? "Pick one from the model menu" : "Let the server choose"} onChange={(ev) => setEp(i, { model: ev.target.value })} />
+                      <input
+                        className="mono"
+                        value={e.model}
+                        placeholder={e.kind === "claude-code" ? "haiku, sonnet, opus or a full model name" : e.kind === "codex" ? "Codex's default" : isCloud(e) ? "Pick one from the model menu" : "Let the server choose"}
+                        onChange={(ev) => setEp(i, { model: ev.target.value })}
+                      />
                     </label>
+                    {!isCLI(e) && (
                     <label style={{ width: 150 }}>
                       Context window
                       <input type="number" step={1024} disabled={e.managed} value={e.managed ? s.server.ctx : e.contextTokens} onChange={(ev) => setEp(i, { contextTokens: Number(ev.target.value) })} />
                     </label>
+                    )}
                   </div>
                   {!e.managed && (
                     <div className="row">
@@ -233,6 +248,8 @@ export default function SettingsModal({ settings, statuses, initialTab, onClose,
                           <option value="ollama">Ollama</option>
                           <option value="anthropic">Claude (Anthropic)</option>
                           <option value="openai">OpenAI, or other OpenAI-style server</option>
+                          <option value="claude-code">Claude plan (Claude Code)</option>
+                          <option value="codex">ChatGPT plan (Codex)</option>
                         </select>
                       </label>
                       {(e.kind === "lmstudio" || e.kind === "ollama") && (
@@ -242,9 +259,10 @@ export default function SettingsModal({ settings, statuses, initialTab, onClose,
                       )}
                     </div>
                   )}
-                  {isCloud(e) && (
+                  {isCLI(e) && <CLIModelStatus ep={e} />}
+                  {isCloud(e) && !isCLI(e) && (
                     <p className="muted small">
-                      Runs in the cloud. What you send, including Pilot's screenshots when Pilot uses it, goes to {e.kind === "anthropic" ? "Anthropic" : "OpenAI"} and is billed to your
+                      Runs in the cloud. What you send, including Pilot's screenshots when Pilot uses it, goes to {cloudCompany(e)} and is billed to your
                       API account. The key is kept in your Mac's Keychain, not in Owlbright's settings file.
                     </p>
                   )}
@@ -284,6 +302,30 @@ export default function SettingsModal({ settings, statuses, initialTab, onClose,
                 }
               >
                 Add OpenAI
+              </button>
+              <button
+                className="secondary"
+                disabled={s.endpoints.some((e) => e.kind === "claude-code")}
+                onClick={() =>
+                  setS({
+                    ...s,
+                    endpoints: [...s.endpoints, { id: "claude-code-" + newId().replace(/[^\w-]/g, "").slice(-6), name: "Claude plan", baseUrl: "", apiKey: "", model: "sonnet", managed: false, contextTokens: 200000, kind: "claude-code", autoStart: false }],
+                  })
+                }
+              >
+                Use your Claude plan (Claude Code)
+              </button>
+              <button
+                className="secondary"
+                disabled={s.endpoints.some((e) => e.kind === "codex")}
+                onClick={() =>
+                  setS({
+                    ...s,
+                    endpoints: [...s.endpoints, { id: "codex-" + newId().replace(/[^\w-]/g, "").slice(-6), name: "ChatGPT plan", baseUrl: "", apiKey: "", model: "", managed: false, contextTokens: 200000, kind: "codex", autoStart: false }],
+                  })
+                }
+              >
+                Use your ChatGPT plan (Codex)
               </button>
             </>
           )}

@@ -6,14 +6,38 @@ export interface Endpoint {
   model: string;
   managed: boolean;
   contextTokens: number;
-  kind: "ds4" | "lmstudio" | "ollama" | "openai" | "anthropic";
+  kind: "ds4" | "lmstudio" | "ollama" | "openai" | "anthropic" | "claude-code" | "codex";
   autoStart: boolean;
   keyInKeychain?: boolean;
 }
 
-// isCloud matches the Go side: Claude, or OpenAI's own API.
+// isCLI is true for the Claude Code and Codex command line tools, which run
+// on the user's own plan.
+export function isCLI(ep: Pick<Endpoint, "kind">): boolean {
+  return ep.kind === "claude-code" || ep.kind === "codex";
+}
+
+// cloudCompany names who receives what is sent to a cloud endpoint.
+export function cloudCompany(ep: Pick<Endpoint, "kind">): string {
+  return ep.kind === "anthropic" || ep.kind === "claude-code" ? "Anthropic" : "OpenAI";
+}
+
+// CLIStatus mirrors the Go CLIStatus: whether a CLI is installed and signed in.
+export interface CLIStatus {
+  kind: string;
+  installed: boolean;
+  path: string;
+  signedIn: boolean;
+  checked: boolean;
+  detail: string;
+  install: string;
+  signIn: string;
+}
+
+// isCloud matches the Go side: Claude, OpenAI's own API, or the Claude Code
+// and Codex CLIs.
 export function isCloud(ep: Pick<Endpoint, "kind" | "baseUrl">): boolean {
-  if (ep.kind === "anthropic") return true;
+  if (ep.kind === "anthropic" || isCLI(ep)) return true;
   try {
     return new URL(ep.baseUrl).hostname.toLowerCase() === "api.openai.com";
   } catch {

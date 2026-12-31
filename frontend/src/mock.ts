@@ -220,6 +220,10 @@ export async function mockBackend(method: string, args: unknown[]): Promise<unkn
   switch (method) {
     case "TestBraveKey":
       return "The key works.";
+    case "CLIModelStatus":
+      return args[0] === "codex"
+        ? { kind: "codex", installed: false, path: "", signedIn: false, checked: false, detail: "Not installed.", install: "npm install -g @openai/codex", signIn: "codex login" }
+        : { kind: "claude-code", installed: true, path: "/Users/you/.local/bin/claude", signedIn: true, checked: true, detail: "Signed in with a Claude plan.", install: "curl -fsSL https://claude.ai/install.sh | bash", signIn: "claude  (then type /login)" };
     case "Edition":
       return { video: true, duckDuckGo: true };
     case "Voices":

@@ -323,7 +323,7 @@ func endpointKind(e Endpoint) string {
 	switch {
 	case e.Managed:
 		return "ds4"
-	case e.Kind == "ds4" || e.Kind == "lmstudio" || e.Kind == "ollama" || e.Kind == "openai" || e.Kind == "anthropic":
+	case e.Kind == "ds4" || e.Kind == "lmstudio" || e.Kind == "ollama" || e.Kind == "openai" || e.Kind == "anthropic" || e.Kind == kindClaudeCode || e.Kind == kindCodex:
 		return e.Kind
 	case strings.Contains(e.BaseURL, ":1234") || strings.Contains(strings.ToLower(e.ID+e.Name), "lm studio") || e.ID == "lmstudio":
 		return "lmstudio"

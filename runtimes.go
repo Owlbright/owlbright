@@ -105,7 +105,7 @@ func NewRuntimeStarter() *RuntimeStarter {
 // Ensure makes sure a non-managed endpoint answers, starting LM Studio or
 // Ollama if the endpoint allows it.
 func (r *RuntimeStarter) Ensure(ctx context.Context, ep Endpoint, status func(string)) error {
-	if ep.Managed || reachable(ep) {
+	if ep.Managed || isCLIModel(ep) || reachable(ep) {
 		return nil
 	}
 	if !ep.AutoStart || (ep.Kind != "lmstudio" && ep.Kind != "ollama") {

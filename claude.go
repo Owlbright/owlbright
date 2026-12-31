@@ -26,11 +26,12 @@ const claudeDefaultModel = "claude-opus-5-6"
 
 func isClaude(ep Endpoint) bool { return ep.Kind == "anthropic" }
 
-// isCloud is true for endpoints that send data off this Mac to a paid API:
-// Claude, and OpenAI's own servers. Self-hosted OpenAI-style servers on the
-// local network don't count.
+// isCloud is true for endpoints that send data off this Mac to a paid
+// service: Claude, OpenAI's own servers, and the Claude Code and Codex CLIs
+// (the user's own plans). Self-hosted OpenAI-style servers on the local
+// network don't count.
 func isCloud(ep Endpoint) bool {
-	return isClaude(ep) || isOpenAICloud(ep)
+	return isClaude(ep) || isOpenAICloud(ep) || isCLIModel(ep)
 }
 
 func isOpenAICloud(ep Endpoint) bool {

@@ -1,4 +1,5 @@
 import type {
+  CLIStatus,
   ChatRequest,
   ChunkText,
   DownloadJob,
@@ -82,6 +83,7 @@ export const api = {
   hasUV: () => call<boolean>("HasUV"),
   installUV: () => call<string>("InstallUV"),
   testBraveKey: (key: string) => call<string>("TestBraveKey", key),
+  cliModelStatus: (kind: string) => call<CLIStatus>("CLIModelStatus", kind),
   edition: () => call<{ video: boolean; duckDuckGo: boolean }>("Edition"),
   mediaLog: () => call<string>("MediaLog"),
   revealMedia: (name: string) => call<void>("RevealMedia", name),

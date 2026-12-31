@@ -334,6 +334,8 @@ func (c *ChatService) run(ctx context.Context, ep Endpoint, opt chatOptions, msg
 		var res roundResult
 		if isClaude(ep) {
 			res = c.claudeStream(ctx, ep, opt, msgs, tools, id)
+		} else if isCLIModel(ep) {
+			res = c.cliStream(ctx, ep, opt, msgs, tools, id)
 		} else {
 			res = c.streamOnce(ctx, ep, body, id)
 		}
@@ -416,6 +418,10 @@ func applyGenParams(body map[string]any, opt chatOptions) {
 func (c *ChatService) completeOnce(ctx context.Context, ep Endpoint, opt chatOptions, msgs []oaMessage) (string, error) {
 	if isClaude(ep) {
 		t, err := c.claudeComplete(ctx, ep, opt, msgs, nil)
+		return t.Content, err
+	}
+	if isCLIModel(ep) {
+		t, err := c.cliComplete(ctx, ep, opt, msgs, nil)
 		return t.Content, err
 	}
 	body := map[string]any{"messages": msgs, "stream": false}
@@ -919,6 +925,9 @@ func (c *ChatService) ListModels(ep Endpoint) ([]string, error) {
 	if isClaude(ep) {
 		return claudeModels(ep)
 	}
+	if isCLIModel(ep) {
+		return cliModels(ep), nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", ep.BaseURL+"/models", nil)
@@ -985,6 +994,9 @@ type modelTurn struct {
 func (c *ChatService) completeTools(ctx context.Context, ep Endpoint, opt chatOptions, msgs []oaMessage, tools []ToolDef) (modelTurn, error) {
 	if isClaude(ep) {
 		return c.claudeComplete(ctx, ep, opt, msgs, tools)
+	}
+	if isCLIModel(ep) {
+		return c.cliComplete(ctx, ep, opt, msgs, tools)
 	}
 	body := map[string]any{"messages": msgs, "stream": false}
 	if opt.Model != "" {
