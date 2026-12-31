@@ -48,6 +48,8 @@ Press **Option + Space**, then say or type what you want done.
 - **Saved workflows:** save a finished task from History, then run it again by name ("run workflow weekly report with week = 12"). Each step finds its button again by name; when the screen has changed, the model takes over from that step.
 - **Remembers preferences** you state, like "always use Apple Mail", and keeps a local timing log of each step (no screen content) that you can copy from History.
 
+How well it does: on one Mac with local models only, Pilot passed 24 of 26 everyday tasks with Qwen4 35B-A3B and 23 of 26 with Holo 3.1 35B-A3B. Every task, the method and how to run it yourself are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
+
 ### Pilot for other agents (MCP)
 
 With Settings > Other apps > "Let other apps use Pilot" on, Owlbright's local MCP server also offers `pilot_observe`, `pilot_run_task`, `pilot_task_status`, `pilot_stop`, `pilot_act` and `pilot_set_mode`, so a coding agent can see your screen and ask Pilot to act. Every action goes through Pilot's safety rules and your on-screen approvals. Add it to Claude Code with the port and token from that settings page:
