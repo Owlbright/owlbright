@@ -230,6 +230,11 @@ func (g *pilotAgent) pointOf(id *int, x, y float64) (float64, float64, error) {
 		}
 		return float64(n.Frame[0]) + float64(n.Frame[2])/2, float64(n.Frame[1]) + float64(n.Frame[3])/2, nil
 	}
+	// Seen live (Holo 3.1, drag test page): with only the element list in
+	// front of it the model guessed grid points, missed, and then said done.
+	if !g.shotFresh {
+		return 0, 0, errors.New("you haven't seen a screenshot of the screen as it is now, so points would be guesses. Use element numbers from the list (id, or from_id and to_id), or call look first")
+	}
 	sx, sy, ok := g.toScreen(x, y)
 	if !ok {
 		return 0, 0, errors.New("use element numbers, or call look first so points can be placed on the screenshot")

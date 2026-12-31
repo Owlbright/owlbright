@@ -126,6 +126,9 @@ type pilotAgent struct {
 	tree      *pilotTree
 	shot      *pilotShot
 	wantShot  bool
+	// shotFresh is true when the newest observation sent the model a
+	// screenshot, so grid points it gives refer to what is on screen now.
+	shotFresh bool
 	lastSig   string
 	repeats   int
 	recent    []string // signatures of the last actions
@@ -937,6 +940,7 @@ func (g *pilotAgent) observe(ctx context.Context) ([]any, error) {
 	parts := []any{nil}
 	shoot := g.cfg.Screenshots == "always" || (g.cfg.Screenshots == "auto" && g.wantShot)
 	g.wantShot = false
+	g.shotFresh = false
 	if shoot {
 		args := g.privacyArgs(map[string]any{"maxWidth": 1280})
 		if g.shotPath != "" {
@@ -958,6 +962,7 @@ func (g *pilotAgent) observe(ctx context.Context) ([]any, error) {
 			fmt.Fprintf(&b, "\n(No screenshot: %s)", err)
 		} else {
 			g.shot = &s
+			g.shotFresh = true
 			b.WriteString("\nA screenshot of the screen is attached.")
 			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{
 				"url": "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(data),
@@ -2103,6 +2108,9 @@ func (g *pilotAgent) neverRefusal(name string, a pilotArgs) string {
 	if r := g.promptRefusal(name, a); r != "" {
 		return r
 	}
+	if r := g.ribbonRefusal(name, a); r != "" {
+		return r
+	}
 	if g.tree == nil || !g.never(g.tree.App, g.tree.BundleID) {
 		return ""
 	}
@@ -2225,3 +2233,21 @@ func sameAppName(have, want string) bool {
 // openerLabel matches buttons that create something new each time they're
 // pressed, so pressing twice makes two.
 var openerLabel = regexp.MustCompile(`(?i)^(compose|new( \w+){0,2}|create( \w+){0,2}|add( \w+){0,2}|\+)$`)
+
+// ribbonStyleRe matches the ribbon controls that style cells. Seen live: Holo
+// 3.1 and Qwen4 clicked Font Color and Shading over and over in Excel instead
+// of calling format_cells, which does the same in one step.
+var ribbonStyleRe = regexp.MustCompile(`(?i)^(bold|italic|underline|font colou?r|fill colou?r|shading|highlight|font size|font|borders?|number format|cell styles?)$`)
+
+// ribbonRefusal sends a click on a cell styling control in Excel or Numbers
+// to format_cells.
+func (g *pilotAgent) ribbonRefusal(name string, a pilotArgs) string {
+	if name != "click" || a.ID == nil || g.tree == nil || !spreadsheetApps[g.tree.BundleID] {
+		return ""
+	}
+	n, ok := g.node(*a.ID)
+	if !ok || !ribbonStyleRe.MatchString(strings.TrimSpace(n.Label)) {
+		return ""
+	}
+	return "Not done: style cells with format_cells instead of the ribbon. Give the range (like \"A1\") and the styles (bold, font color, fill color as names like dark blue or white, number format) in one call."
+}

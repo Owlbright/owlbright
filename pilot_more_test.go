@@ -705,3 +705,32 @@ func TestPilotQuickOpenRespectsMode(t *testing.T) {
 		}
 	}
 }
+
+func TestPilotPointsNeedFreshScreenshot(t *testing.T) {
+	g := &pilotAgent{shot: &pilotShot{Display: []int{0, 0, 1000, 800}, Width: 1000, Height: 800}}
+	if _, _, err := g.pointOf(nil, 100, 100); err == nil {
+		t.Fatal("blind grid point was accepted")
+	}
+	g.shotFresh = true
+	if _, _, err := g.pointOf(nil, 100, 100); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPilotRibbonStylingGoesToFormatCells(t *testing.T) {
+	g := &pilotAgent{tree: &pilotTree{App: "Microsoft Excel", BundleID: "com.microsoft.Excel", Nodes: []pilotNode{
+		{ID: 0, Role: "check box", Label: "Bold"}, {ID: 1, Role: "menu button", Label: "Font Color"}, {ID: 2, Role: "button", Label: "Save"},
+	}}}
+	for id, want := range map[int]bool{0: true, 1: true, 2: false} {
+		id := id
+		got := g.neverRefusal("click", pilotArgs{ID: &id}) != ""
+		if got != want {
+			t.Fatalf("element %d: refused %v", id, got)
+		}
+	}
+	g.tree.BundleID = "com.apple.TextEdit"
+	zero := 0
+	if g.neverRefusal("click", pilotArgs{ID: &zero}) != "" {
+		t.Fatal("Bold refused outside a spreadsheet")
+	}
+}
