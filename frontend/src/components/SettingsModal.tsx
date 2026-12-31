@@ -76,7 +76,8 @@ export default function SettingsModal({ settings, statuses, initialTab, onClose,
   const save = async (close = true) => {
     setErr("");
     for (const e of s.endpoints) {
-      if (!e.name.trim() || !/^https?:\/\//.test(e.baseUrl.trim())) {
+      // Claude Code and Codex entries run a command line tool and have no URL.
+      if (!e.name.trim() || (!isCLI(e) && !/^https?:\/\//.test(e.baseUrl.trim()))) {
         setErr(`Each endpoint needs a name and a base URL starting with http:// or https:// (check "${e.name || "unnamed"}").`);
         setTab("endpoints");
         return;

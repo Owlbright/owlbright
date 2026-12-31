@@ -52,8 +52,9 @@ func fakeCLI(t *testing.T) string {
 	t.Setenv("FAKE_DIR", dir)
 	old := cliLookPath
 	cliLookPath = func(string) string { return bin }
-	oldHelp := codexExecHelp
+	oldHelp, oldFeat := codexExecHelp, codexFeatureList
 	codexExecHelp = func(string) string { return "" }
+	codexFeatureList = func(string) string { return "" }
 	cliWarm.mu.Lock()
 	oldIdle := cliWarmIdle
 	cliWarmIdle = 5 * time.Second
@@ -61,7 +62,7 @@ func fakeCLI(t *testing.T) string {
 	t.Cleanup(func() {
 		stopWarmCLI()
 		cliLookPath = old
-		codexExecHelp = oldHelp
+		codexExecHelp, codexFeatureList = oldHelp, oldFeat
 		cliWarm.mu.Lock()
 		cliWarmIdle = oldIdle
 		cliWarm.mu.Unlock()
@@ -616,5 +617,17 @@ func TestParseToolReplyLenient(t *testing.T) {
 	var schema map[string]any
 	if err := json.Unmarshal(codexReplySchema([]string{"click"}), &schema); err != nil || schema["additionalProperties"] != false {
 		t.Fatalf("schema: %v %v", schema, err)
+	}
+}
+
+func TestCodexDisableFlags(t *testing.T) {
+	old := codexFeatureList
+	defer func() { codexFeatureList = old }()
+	codexFeatureList = func(string) string {
+		return "apps                 stable  true\nshell_tool  stable  true\npets  stable  true\n"
+	}
+	got := strings.Join(codexDisableFlags("/fake/codex-features"), " ")
+	if got != "--disable apps --disable shell_tool" {
+		t.Fatalf("got %q", got)
 	}
 }

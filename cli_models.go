@@ -1059,6 +1059,50 @@ var codexQuietFlags = [][]string{
 	{"--no-subagents"},
 	{"--no-read-memories"},
 	{"--ignore-rules"},
+	// The user's own config.toml can add MCP servers; leave it out.
+	{"--ignore-user-config"},
+}
+
+// codexToolFeatures give Codex tools of its own (shell, code mode, the
+// ChatGPT apps connector that browses the web, plugins, browser and computer
+// use). Seen live with codex-cli 0.180: without turning these off it opened
+// web pages itself instead of using Owlbright's tools. Each is turned off
+// only when `codex features list` names it.
+var codexToolFeatures = []string{
+	"apps", "shell_tool", "code_mode_host", "plugins", "browser_use",
+	"browser_use_external", "computer_use", "image_generation", "hooks",
+	"goals", "sleep_tool", "tool_suggest", "multi_agent",
+}
+
+var codexFeatures sync.Map // binary path -> `codex features list` text
+
+// codexFeatureList is swapped in tests.
+var codexFeatureList = func(bin string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, bin, "features", "list").CombinedOutput()
+	return string(out)
+}
+
+func codexDisableFlags(bin string) []string {
+	h, ok := codexFeatures.Load(bin)
+	if !ok {
+		h = codexFeatureList(bin)
+		codexFeatures.Store(bin, h)
+	}
+	known := map[string]bool{}
+	for _, line := range strings.Split(h.(string), "\n") {
+		if f := strings.Fields(line); len(f) > 0 {
+			known[f[0]] = true
+		}
+	}
+	var flags []string
+	for _, f := range codexToolFeatures {
+		if known[f] {
+			flags = append(flags, "--disable", f)
+		}
+	}
+	return flags
 }
 
 var codexHelp sync.Map // binary path -> exec --help text
@@ -1082,7 +1126,7 @@ func codexHasFlag(bin, flag string) bool {
 }
 
 func codexSupported(bin string) []string {
-	var flags []string
+	flags := codexDisableFlags(bin)
 	for _, f := range codexQuietFlags {
 		if codexHasFlag(bin, f[0]) {
 			flags = append(flags, f...)

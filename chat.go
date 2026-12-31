@@ -291,7 +291,9 @@ func (c *ChatService) run(ctx context.Context, ep Endpoint, opt chatOptions, msg
 	var genTime time.Duration
 	defer func() {
 		if stats.CompletionTokens > 0 || stats.TTFTMs > 0 {
-			if genTime > 0 {
+			// A reply that arrives all at once (command line models with tools)
+			// has no real generation time; a speed from microseconds is noise.
+			if genTime >= 20*time.Millisecond {
 				stats.TokensPerSec = float64(stats.CompletionTokens) / genTime.Seconds()
 			}
 			done.Stats = stats
