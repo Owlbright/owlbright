@@ -34,6 +34,7 @@ type App struct {
 	sched    scheduler
 	phone    phoneServer
 	pilot    pilotManager
+	live     liveManager
 	stopBg   context.CancelFunc
 
 	mu              sync.Mutex

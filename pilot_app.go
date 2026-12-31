@@ -78,6 +78,9 @@ type helperEvent struct {
 	Answer string `json:"answer"`
 	Reason string `json:"reason"`
 	On     bool   `json:"on"`
+	// Live mode microphone chunks ("audio" events): base64 PCM and its rate.
+	PCM  string `json:"pcm"`
+	Rate int    `json:"rate"`
 }
 
 type helperReply struct {
@@ -588,7 +591,17 @@ func (a *App) PilotRecheck() PilotState {
 func (a *App) onPilotEvent(ev helperEvent) {
 	m := &a.pilot
 	switch ev.Event {
+	case "audio":
+		a.liveAudio(ev)
+		return
+	case "live_toggle":
+		a.LiveToggle()
+		return
 	case "submit":
+		if a.liveOn() {
+			a.liveSendText(ev.Text)
+			return
+		}
 		a.pilotInput(ev.Text, false)
 	case "speech":
 		m.mu.Lock()
@@ -601,6 +614,7 @@ func (a *App) onPilotEvent(ev helperEvent) {
 		m.mu.Unlock()
 	case "stop":
 		a.PilotStop()
+		a.liveStop("")
 	case "answer":
 		a.PilotAnswer(ev.Answer)
 	case "talk_down":
@@ -640,6 +654,7 @@ func (a *App) onPilotEvent(ev helperEvent) {
 		m.lastActive = time.Now()
 		m.mu.Unlock()
 	case "screen_locked":
+		a.liveStop("the screen locked")
 		m.mu.Lock()
 		running := m.running
 		m.mu.Unlock()
@@ -663,6 +678,9 @@ func (a *App) pilotListen(on bool) {
 	m.mu.Unlock()
 	if h == nil {
 		return
+	}
+	if on && a.liveOn() {
+		return // Live mode has the microphone
 	}
 	if voiceErr != "" {
 		if on && !recording {

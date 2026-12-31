@@ -1,11 +1,12 @@
 // In-browser stand-in for the Go backend, used only by `npm run dev` outside
 // Wails. It keeps data in memory and fakes a streamed reply.
-import type { ChatRequest, Conversation, MCPServer, MCPServerStatus, PilotEvent, PilotState, Project, ServerStatus, Settings, Stats, ToolCall } from "./types";
+import type { ChatRequest, Conversation, LiveState, MCPServer, MCPServerStatus, PilotEvent, PilotState, Project, ServerStatus, Settings, Stats, ToolCall } from "./types";
 import { mockExtra } from "./mockExtra";
 
 type Listener = (d: unknown) => void;
 const listeners = new Map<string, Set<Listener>>();
 
+let liveState: LiveState = { on: false, provider: "gemini", model: "gemini-live-1", keySource: "", error: "" };
 let pilotState: PilotState = {
   enabled: true, ready: true, building: false, accessibility: true, screen: false, running: false,
   task: "", waiting: "", prompt: "", listening: false, error: "", log: [],
@@ -302,6 +303,16 @@ export async function mockBackend(method: string, args: unknown[]): Promise<unkn
       );
       return;
     }
+    case "LiveStatus":
+      return structuredClone(liveState);
+    case "SetLiveKey":
+      liveState = { ...liveState, keySource: args[1] ? "saved" : "" };
+      return;
+    case "LiveStart":
+    case "LiveStop":
+      liveState = { ...liveState, on: method === "LiveStart" };
+      setTimeout(() => mockEvents.emit("live:state", structuredClone(liveState)), 50);
+      return;
     case "PilotAnswer":
     case "PilotStop":
       pilotState = {

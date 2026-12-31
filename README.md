@@ -41,6 +41,7 @@ Press **Option + Space**, then say or type what you want done.
 - **Hands control back:** it pauses when you take the mouse, accepts new instructions mid-task, and stops when you press Esc, say "stop" or lock the screen.
 - **Runs locally:** with a local vision model in LM Studio, the screen never leaves your Mac. Cloud models work too, with a clear warning.
 - **Lives in its own small helper app**, so macOS permissions survive app updates.
+- **Live mode (optional, off by default):** talk while Pilot watches the screen and works, through Google Gemini Live or OpenAI Realtime with your own API key. Your voice and the whole screen stream to that service while it is on, and every action still goes through Pilot's safety rules.
 
 ## Features
 
