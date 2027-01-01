@@ -1248,7 +1248,7 @@ func (a *App) pilotEnsurePermissions(ctx context.Context, h *pilotHelper, cfg Pi
 		deadline := time.Now().Add(3 * time.Minute)
 		for !st.Accessibility {
 			if time.Now().After(deadline) {
-				return errors.New("Pilot needs permission to control the Mac. Turn on Owlbright Pilot in System Settings → Privacy & Security → Device Control and Data Access, then try again")
+				return errors.New("Pilot needs permission to control the Mac. Turn on Owlbright Pilot in System Settings → Privacy & Security → " + axPaneName(macOSVersion()) + ", then try again")
 			}
 			if err := sleepCtx(ctx, time.Second); err != nil {
 				return err

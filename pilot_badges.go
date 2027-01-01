@@ -24,18 +24,40 @@ type numberCmd struct {
 	Text string
 }
 
+// The same commands work in French, Spanish, Portuguese, Italian and German
+// ("affiche les numéros", "clique sur 3", "escribe hola en 5").
 var (
-	numShowRe  = regexp.MustCompile(`(?i)^(?:please\s+)?(?:show|label|display)\s+(?:the\s+)?(?:numbers|number labels|numbered controls)(?:\s+on\s+(?:the\s+)?(?:screen|controls))?$`)
-	numHideRe  = regexp.MustCompile(`(?i)^(?:please\s+)?(?:hide|clear|remove)\s+(?:the\s+)?numbers$`)
-	numClickRe = regexp.MustCompile(`(?i)^(?:please\s+)?(?:click|press|tap|choose|pick|select)\s+(?:on\s+)?(?:number\s+|#)?(\d{1,4})$`)
-	numTypeRe  = regexp.MustCompile(`(?i)^(?:please\s+)?type\s+(.+?)\s+(?:into|in|on)\s+(?:number\s+|#)?(\d{1,4})$`)
+	numShowRe = regexp.MustCompile(`(?i)^(?:please\s+)?(?:(?:show|label|display)\s+(?:the\s+)?(?:numbers|number labels|numbered controls)(?:\s+on\s+(?:the\s+)?(?:screen|controls))?` +
+		`|(?:affiche|afficher|montre|montrer)\s+(?:les\s+)?numéros` +
+		`|(?:muestra|mostrar|enseña)\s+(?:los\s+)?números` +
+		`|(?:mostra|mostre|mostrar|exibe|exiba)\s+(?:os\s+)?números` +
+		`|(?:mostra|mostrare|visualizza)\s+(?:i\s+)?numeri` +
+		`|(?:zeig|zeige|zeigen)\s+(?:die\s+)?(?:nummern|zahlen)(?:\s+an)?)$`)
+	numHideRe = regexp.MustCompile(`(?i)^(?:please\s+)?(?:(?:hide|clear|remove)\s+(?:the\s+)?numbers` +
+		`|(?:cache|masque|enlève|efface)\s+(?:les\s+)?numéros` +
+		`|(?:oculta|esconde|quita)\s+(?:los\s+)?números` +
+		`|(?:esconde|esconda|oculta|oculte|tira|tire)\s+(?:os\s+)?números` +
+		`|(?:nascondi|togli)\s+(?:i\s+)?numeri` +
+		`|(?:versteck|verstecke|verbirg)\s+(?:die\s+)?(?:nummern|zahlen)|blende\s+(?:die\s+)?(?:nummern|zahlen)\s+aus)$`)
+	numClickRe = regexp.MustCompile(`(?i)^(?:please\s+)?(?:(?:click|press|tap|choose|pick|select)(?:\s+on)?` +
+		`|clique(?:\s+sur)?|appuie\s+sur|choisis|sélectionne` +
+		`|(?:haz|da|dale)\s+clic\s+en|clic\s+en|pulsa|toca|elige|selecciona` +
+		`|(?:clique|clica|toque|toca)\s+(?:no|na|em)|escolha|escolhe|selecione|seleciona` +
+		`|clicca(?:\s+(?:su|sul|il))?|premi|tocca|scegli|seleziona` +
+		`|(?:klick|klicke|drück|drücke|tipp|tippe)(?:\s+auf)?|wähl|wähle)` +
+		`\s+(?:(?:number|numéro|le\s+numéro|número|el\s+número|o\s+número|numero|il\s+numero|nummer|die\s+nummer)\s+|#)?(\d{1,4})$`)
+	numTypeRe = regexp.MustCompile(`(?i)^(?:please\s+)?(?:type|tape|écris|escribe|teclea|digita|digite|escreve|escreva|scrivi|tippe|tipp|schreib|schreibe)\s+(.+?)\s+` +
+		`(?:into|in|on|dans|sur|en|no|na|em|nel|nella|sul|auf)\s+(?:(?:le|la|el|o|a|il|lo|das|die|den)\s+)?` +
+		`(?:(?:number|numéro|número|numero|nummer|feld|campo|champ)\s+|#)?(\d{1,4})$`)
+	// numPoliteRe drops "please" in the six languages.
+	numPoliteRe = regexp.MustCompile(`(?i)^(?:please|por favor|per favore|bitte|s'il te plaît|s'il vous plaît|s’il te plaît|s’il vous plaît)[\s,]+|[\s,]+(?:please|por favor|per favore|bitte|s'il te plaît|s'il vous plaît|s’il te plaît|s’il vous plaît)$`)
 )
 
 // parseNumberCommand recognizes a number command typed or said to Pilot.
 func parseNumberCommand(text string) (numberCmd, bool) {
 	t := strings.TrimSpace(text)
 	t = strings.TrimRight(t, ".!?")
-	t = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(t, " please"), ","))
+	t = strings.TrimSpace(strings.TrimSuffix(numPoliteRe.ReplaceAllString(t, ""), ","))
 	switch {
 	case numShowRe.MatchString(t):
 		return numberCmd{Kind: "show"}, true

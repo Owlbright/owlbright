@@ -99,7 +99,8 @@ export default function PilotModal({ settings, onSave, onClose }: Props) {
   const permsOK = st.accessibility && (st.screen || cfg.screenshots === "never");
   const ready = cfg.enabled && st.ready && st.accessibility;
   const canRun = ready && !st.running;
-  const axPane = st.axPane || "Accessibility";
+  // macOS names this list in the Mac's own language; the locale files hold Apple's names.
+  const axPane = st.axPane === "Device Control and Data Access" ? tx("Device Control and Data Access") : tx("Accessibility");
 
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>

@@ -280,8 +280,9 @@ func (g *pilotAgent) emit(kind, text string, step int, action string) {
 }
 
 // quickOpenRe also takes the same request in French, Spanish, Portuguese,
-// Italian and German ("ouvre Chrome et ...", "öffne Safari und ...").
-var quickOpenRe = regexp.MustCompile(`(?i)^\s*(?:please\s+)?(?:open|launch|start|go to|switch to|bring up|ouvre|ouvrir|lance|lancer|va sur|abre|abrir|abra|ve a|vá para|apri|aprire|avvia|vai su|öffne|öffnen|starte|geh zu|gehe zu)\s+(?:(?:the|le|la|les|el|il|lo|den|die|das)\s+|l')?(.+?)(?:\s*(?:,\s*(?:and|then|et|puis|y|luego|e|depois|poi|und|dann)?|\b(?:and|then|et|puis|y|luego|e|depois|poi|und|dann)\b)\s*(.+?))?\s*[.!]?\s*$`)
+// Italian and German ("ouvre Chrome et ...", "abra o Safari e ...", "öffne
+// Safari und ...").
+var quickOpenRe = regexp.MustCompile(`(?i)^\s*(?:please\s+)?(?:open|launch|start|go to|switch to|bring up|ouvre|ouvrir|lance|lancer|va sur|abre|abrir|abra|ve a|vá para|apri|aprire|avvia|vai su|öffne|öffnen|starte|geh zu|gehe zu)\s+(?:(?:the|le|la|les|el|il|lo|den|die|das|o|a|os|as)\s+|l'|l’)?(.+?)(?:\s*(?:,\s*(?:and|then|et|puis|y|luego|e|depois|poi|und|dann)?|\b(?:and|then|et|puis|y|luego|e|depois|poi|und|dann)\b)\s*(.+?))?\s*[.!]?\s*$`)
 
 // urlInAppRe matches "example.com in Safari".
 var urlInAppRe = regexp.MustCompile(`(?i)^((?:https?://)?[^\s]+\.[^\s]+)\s+in\s+(?:a new tab in\s+)?(?:the\s+)?([\w .-]{2,30})$`)

@@ -208,7 +208,17 @@ func workflowPlaceholders(steps []PilotAction) []string {
 	return out
 }
 
-var runWorkflowRe = regexp.MustCompile(`(?i)^\s*(?:please\s+)?(?:run|replay|do|start)\s+(?:the\s+|my\s+)?(?:workflow\s+(.+?)|(.+?)\s+workflow)(?:\s+with\s+(.+?))?\s*[.!]?\s*$`)
+// runWorkflowRe also takes "lance le workflow X avec ...", "ejecuta el flujo
+// X con ...", "executa o fluxo X com ...", "esegui il flusso X con ..." and
+// "starte den Workflow X mit ...".
+var runWorkflowRe = regexp.MustCompile(`(?i)^\s*(?:(?:please|por favor|per favore|bitte)\s+)?` +
+	`(?:run|replay|do|start|lance|lancer|exécute|exécuter|rejoue|ejecuta|lanza|inicia|executa|execute|roda|rode|esegui|avvia|lancia|starte|führe)\s+` +
+	`(?:the\s+|my\s+|le\s+|mon\s+|el\s+|mi\s+|o\s+|meu\s+|il\s+|mio\s+|den\s+|meinen\s+)?` +
+	`(?:(?:workflow|flujo(?:\s+de\s+trabajo)?|fluxo(?:\s+de\s+trabalho)?|flusso(?:\s+di\s+lavoro)?)\s+(.+?)|(.+?)\s+workflow)` +
+	`(?:\s+(?:with|avec|con|com|mit)\s+(.+?))?(?:\s+aus)?\s*[.!]?\s*$`)
+
+// workflowIsRe splits "amount is 40" in the six languages.
+var workflowIsRe = regexp.MustCompile(`(?i)^(.+?)\s+(?:is|est|es|é|è|ist)\s+(.+)$`)
 
 // matchWorkflow finds the workflow a typed or spoken request names, like
 // "run workflow invoice with client = Acme".
@@ -238,10 +248,15 @@ func matchWorkflow(task string, list []PilotWorkflow) (PilotWorkflow, map[string
 	}
 	vals := map[string]string{}
 	for _, part := range strings.Split(m[3], ",") {
-		part = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(part), "and "))
+		part = strings.TrimSpace(part)
+		for _, and := range []string{"and ", "et ", "y ", "e ", "und "} {
+			part = strings.TrimSpace(strings.TrimPrefix(part, and))
+		}
 		k, v, ok := strings.Cut(part, "=")
 		if !ok {
-			k, v, ok = strings.Cut(part, " is ")
+			if m := workflowIsRe.FindStringSubmatch(part); m != nil {
+				k, v, ok = m[1], m[2], true
+			}
 		}
 		if ok && strings.TrimSpace(k) != "" {
 			vals[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)

@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPickLanguage(t *testing.T) {
 	cases := map[string]string{
@@ -69,7 +72,9 @@ func TestQuickOpenInLanguages(t *testing.T) {
 	cases := map[string][2]string{
 		"ouvre Chrome et cherche des tacos":   {"Chrome", "cherche des tacos"},
 		"abre Safari y busca el tiempo":       {"Safari", "busca el tiempo"},
-		"abra o Notes":                        {"o Notes", ""},
+		"abra o Notes":                        {"Notes", ""},
+		"abra o Safari e pesquise o tempo":    {"Safari", "pesquise o tempo"},
+		"abra a Calculadora":                  {"Calculadora", ""},
 		"apri Mail e scrivi a Luca":           {"Mail", "scrivi a Luca"},
 		"öffne die Notizen und schreib Milch": {"Notizen", "schreib Milch"},
 		"ouvre l'App Store":                   {"App Store", ""},
@@ -96,5 +101,126 @@ func TestInstantInLanguages(t *testing.T) {
 	}
 	if _, ok := parseInstant("abre Notas y escribe la lista"); ok {
 		t.Error("a task was taken as an instant command")
+	}
+}
+
+func TestNumberCommandsInLanguages(t *testing.T) {
+	cases := map[string]numberCmd{
+		"affiche les numéros":                    {Kind: "show"},
+		"muestra los números":                    {Kind: "show"},
+		"mostre os números":                      {Kind: "show"},
+		"mostra i numeri":                        {Kind: "show"},
+		"zeig die Nummern":                       {Kind: "show"},
+		"cache les numéros":                      {Kind: "hide"},
+		"nascondi i numeri":                      {Kind: "hide"},
+		"blende die Zahlen aus":                  {Kind: "hide"},
+		"clique sur 3":                           {Kind: "click", N: 3},
+		"clique sur le numéro 12, s'il te plaît": {Kind: "click", N: 12},
+		"haz clic en 4":                          {Kind: "click", N: 4},
+		"pulsa 7":                                {Kind: "click", N: 7},
+		"clique no 5":                            {Kind: "click", N: 5},
+		"clicca su 2":                            {Kind: "click", N: 2},
+		"klicke auf 9":                           {Kind: "click", N: 9},
+		"tape bonjour dans 5":                    {Kind: "type", N: 5, Text: "bonjour"},
+		"escribe Hola Mundo en el 7":             {Kind: "type", N: 7, Text: "Hola Mundo"},
+		"digite obrigado no 3":                   {Kind: "type", N: 3, Text: "obrigado"},
+		"scrivi ciao nel 4":                      {Kind: "type", N: 4, Text: "ciao"},
+		"schreib Hallo in 6":                     {Kind: "type", N: 6, Text: "Hallo"},
+	}
+	for in, want := range cases {
+		got, ok := parseNumberCommand(in)
+		if !ok || got != want {
+			t.Errorf("%q: got %+v %v, want %+v", in, got, ok, want)
+		}
+	}
+	for _, in := range []string{"clique sur Enregistrer", "escribe un correo a Juan", "abre Notas y pulsa 3"} {
+		if got, ok := parseNumberCommand(in); ok {
+			t.Errorf("%q should not parse, got %+v", in, got)
+		}
+	}
+}
+
+func TestMoreInstantInLanguages(t *testing.T) {
+	keys := map[string]string{
+		"appuie sur entrée":             "return",
+		"appuie sur la touche échap":    "escape",
+		"tape sur commande t":           "cmd+t",
+		"pulsa intro":                   "return",
+		"presiona comando mayúsculas t": "cmd+shift+t",
+		"aperte a tecla enter":          "return",
+		"aperte o enter":                "return",
+		"premi invio":                   "return",
+		"premi su invio":                "return",
+		"drücke die Eingabetaste":       "return",
+		"drück Befehl und T":            "cmd+t",
+		"appuie sur la flèche du haut":  "up",
+	}
+	for in, want := range keys {
+		act, ok := parseInstant(in)
+		if !ok || act.tool != "press_key" || act.args["keys"] != want {
+			t.Errorf("%q: %+v %v, want keys %s", in, act, ok, want)
+		}
+	}
+	types := map[string]string{
+		"tape Bonjour Luc": "Bonjour Luc",
+		"teclea Hola":      "Hola",
+		"digite Olá":       "Olá",
+		"digita Ciao":      "Ciao",
+		"tippe Hallo Welt": "Hallo Welt",
+	}
+	for in, want := range types {
+		act, ok := parseInstant(in)
+		if !ok || act.tool != "type_text" || act.args["text"] != want {
+			t.Errorf("%q: %+v %v, want text %q", in, act, ok, want)
+		}
+	}
+	clicks := map[string]string{
+		"clique": "click", "double-clique": "double", "clic droit": "right",
+		"haz clic": "click", "doble clic": "double", "clic derecho": "right",
+		"clique aqui": "click", "duplo clique": "double", "clique com o botão direito": "right",
+		"clicca qui": "click", "doppio clic": "double", "clic destro": "right",
+		"klick": "click", "Doppelklick": "double", "Rechtsklick": "right",
+	}
+	for in, want := range clicks {
+		act, ok := parseInstant(in)
+		if !ok || act.click != want {
+			t.Errorf("%q: %+v %v, want %s", in, act, ok, want)
+		}
+	}
+	modes := map[string]string{
+		"mode arrière-plan": modeBackground, "passe en mode simulation": modeDryRun, "mode guide": modeGuide,
+		"modo segundo plano": modeBackground, "cambia a modo control": modeDrive, "modo guía": modeGuide,
+		"modo simulação": modeDryRun, "mude para o modo guia": modeGuide,
+		"modalità in background": modeBackground, "modalità guida": modeDrive, "modalità indica": modeGuide,
+		"Hintergrundmodus": modeBackground, "wechsle in den Probelauf-Modus": modeDryRun, "Zeigen-Modus": modeGuide,
+	}
+	for in, want := range modes {
+		act, ok := parseInstant(in)
+		if !ok || !act.setMode || act.mode != want {
+			t.Errorf("%q: %+v %v, want %s", in, act, ok, want)
+		}
+	}
+	for _, in := range []string{"écris un mail à Luc", "escribe la lista de la compra", "tape sur le bouton Envoyer", "abra o Safari e pesquise o tempo"} {
+		if act, ok := parseInstant(in); ok {
+			t.Errorf("%q should go to the model, got %+v", in, act)
+		}
+	}
+}
+
+func TestWorkflowInLanguages(t *testing.T) {
+	list := []PilotWorkflow{{ID: "1", Name: "facture"}, {ID: "2", Name: "Bericht"}}
+	cases := map[string][2]string{
+		"lance le workflow facture avec client = Acme":           {"1", "acme"},
+		"ejecuta el flujo de trabajo facture con client es Acme": {"1", "acme"},
+		"executa o fluxo facture com client é Acme":              {"1", "acme"},
+		"esegui il flusso di lavoro facture con client è Acme":   {"1", "acme"},
+		"führe den Workflow Bericht mit client = Acme aus":       {"2", "acme"},
+		"starte den Workflow Bericht":                            {"2", ""},
+	}
+	for in, want := range cases {
+		wf, vals, ok := matchWorkflow(in, list)
+		if !ok || wf.ID != want[0] || strings.ToLower(vals["client"]) != want[1] {
+			t.Errorf("%q: %+v %v %v", in, wf, vals, ok)
+		}
 	}
 }

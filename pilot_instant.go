@@ -63,6 +63,58 @@ func moreRule(pattern string) instantRule {
 	}}
 }
 
+// pressRule is "press <keys>" in another language.
+func pressRule(pattern string) instantRule {
+	return instantRule{regexp.MustCompile(`^(?:` + pattern + `) (.+)$`), func(m []string) (instantAction, bool) {
+		k, ok := spokenKeys(m[1])
+		if !ok {
+			return instantAction{}, false
+		}
+		return instantAction{tool: "press_key", args: map[string]any{"keys": k}}, true
+	}}
+}
+
+// typeRule is "type <text>" in another language. The verbs used are the
+// ones that only mean typing ("tape", "digita"), so "écris un mail à Luc"
+// still goes to the model.
+func typeRule(pattern string) instantRule {
+	return instantRule{regexp.MustCompile(`^(?:` + pattern + `) (.+)$`), func(m []string) (instantAction, bool) {
+		if strings.HasPrefix(m[1], "sur ") || strings.HasPrefix(m[1], "auf ") {
+			return instantAction{}, false // "tape sur ..." with no key after it
+		}
+		t := strings.Trim(m[1], `"'“”‘’«» `)
+		if t == "" {
+			return instantAction{}, false
+		}
+		return instantAction{tool: "type_text", args: map[string]any{"text": t}}, true
+	}}
+}
+
+// clickRule is a click where the pointer is; the first group says which.
+func clickRule(pattern string) instantRule {
+	return instantRule{regexp.MustCompile(`^(?:` + pattern + `)$`), func(m []string) (instantAction, bool) {
+		w := m[1]
+		switch {
+		case strings.Contains(w, "doub") || strings.Contains(w, "dobl") || strings.Contains(w, "dupl") || strings.Contains(w, "doppi") || strings.Contains(w, "doppel"):
+			return instantAction{click: "double"}, true
+		case strings.Contains(w, "droit") || strings.Contains(w, "derech") || strings.Contains(w, "direit") || strings.Contains(w, "destr") || strings.Contains(w, "recht"):
+			return instantAction{click: "right"}, true
+		}
+		return instantAction{click: "click"}, true
+	}}
+}
+
+// modeRule switches mode by the mode's name in the bar for that language.
+func modeRule(pattern string, names map[string]string) instantRule {
+	return instantRule{regexp.MustCompile(`^(?:` + pattern + `)$`), func(m []string) (instantAction, bool) {
+		mode, ok := names[m[1]]
+		if !ok {
+			return instantAction{}, false
+		}
+		return instantAction{mode: mode, setMode: true}, true
+	}}
+}
+
 var instantPhrases = map[string][]instantRule{
 	"fr": {
 		scrollRule(`(?:fais )?défile(?:r)? vers le bas|descends|plus bas`, "down"),
@@ -81,6 +133,11 @@ var instantPhrases = map[string][]instantRule{
 		keysRule(`(?:sélectionne|tout sélectionner|sélectionne tout)`, "cmd+a"),
 		keysRule(`zoome|agrandis|zoom avant`, "cmd+="),
 		keysRule(`dézoome|réduis|zoom arrière`, "cmd+-"),
+		pressRule(`appuie sur|appuyer sur|tape sur|presse`),
+		typeRule(`tape|taper`),
+		clickRule(`(double[- ]?clique?|clic droit|clique droit|clique|clic)(?: (?:ici|là|dessus))?`),
+		modeRule(`(?:(?:passe|passer|bascule|mets-toi) en )?mode (pilotage|arrière-plan|arrière plan|simulation|guide)`,
+			map[string]string{"pilotage": modeDrive, "arrière-plan": modeBackground, "arrière plan": modeBackground, "simulation": modeDryRun, "guide": modeGuide}),
 	},
 	"es": {
 		scrollRule(`(?:desplázate |desplaza )?hacia abajo|baja(?: más)?`, "down"),
@@ -99,6 +156,11 @@ var instantPhrases = map[string][]instantRule{
 		keysRule(`selecciona todo|seleccionar todo`, "cmd+a"),
 		keysRule(`acerca|amplía|zoom más`, "cmd+="),
 		keysRule(`aleja|reduce|zoom menos`, "cmd+-"),
+		pressRule(`pulsa|presiona|oprime|aprieta`),
+		typeRule(`teclea`),
+		clickRule(`(?:haz |da |dale )?(doble clic|clic derecho|clic)(?: (?:aquí|ahí|allí))?`),
+		modeRule(`(?:(?:cambia|pasa|ponte) (?:a |en )?)?modo (control|segundo plano|simulación|guía)`,
+			map[string]string{"control": modeDrive, "segundo plano": modeBackground, "simulación": modeDryRun, "guía": modeGuide}),
 	},
 	"pt": {
 		scrollRule(`(?:rola |role )?para baixo|desce|desça`, "down"),
@@ -117,6 +179,11 @@ var instantPhrases = map[string][]instantRule{
 		keysRule(`seleciona(?:r)? tudo|selecione tudo`, "cmd+a"),
 		keysRule(`aumenta(?:r)? o zoom|aproxima`, "cmd+="),
 		keysRule(`diminui(?:r)? o zoom|afasta`, "cmd+-"),
+		pressRule(`aperte|aperta|pressione|pressiona|tecle`),
+		typeRule(`digite|digita`),
+		clickRule(`(clique duplo|duplo clique|clique com o botão direito|clique|clica)(?: (?:aqui|aí|ali))?`),
+		modeRule(`(?:(?:muda|mude|passa|passe|vai|vá) para o )?modo (controle|segundo plano|simulação|guia)`,
+			map[string]string{"controle": modeDrive, "segundo plano": modeBackground, "simulação": modeDryRun, "guia": modeGuide}),
 	},
 	"it": {
 		scrollRule(`scorri (?:in )?giù|scendi|più giù`, "down"),
@@ -135,6 +202,11 @@ var instantPhrases = map[string][]instantRule{
 		keysRule(`seleziona tutto`, "cmd+a"),
 		keysRule(`ingrandisci|zoom avanti`, "cmd+="),
 		keysRule(`rimpicciolisci|zoom indietro`, "cmd+-"),
+		pressRule(`premi|schiaccia`),
+		typeRule(`digita`),
+		clickRule(`(doppio clic|doppio click|clic destro|click destro|clicca|fai clic)(?: (?:qui|qua|lì|là))?`),
+		modeRule(`(?:(?:passa|passare|vai) (?:alla |in )?)?modalità (guida|in background|background|simulazione|indica)`,
+			map[string]string{"guida": modeDrive, "in background": modeBackground, "background": modeBackground, "simulazione": modeDryRun, "indica": modeGuide}),
 	},
 	"de": {
 		scrollRule(`(?:nach unten scrollen|scroll(?:e)? (?:nach )?unten|runter(?:scrollen)?|weiter unten)`, "down"),
@@ -153,6 +225,11 @@ var instantPhrases = map[string][]instantRule{
 		keysRule(`alles auswählen|alle auswählen`, "cmd+a"),
 		keysRule(`vergrößern|reinzoomen`, "cmd+="),
 		keysRule(`verkleinern|rauszoomen`, "cmd+-"),
+		pressRule(`drück|drücke|drücken`),
+		typeRule(`tippe|tipp`),
+		clickRule(`(doppelklick|rechtsklick|klick|klicke|klicken)(?: (?:hier|da|dort|drauf))?`),
+		modeRule(`(?:(?:wechsle|wechsel|schalte|geh) (?:in den |zum |auf )?)?(steuern|hintergrund|probelauf|zeigen)[- ]?modus`,
+			map[string]string{"steuern": modeDrive, "hintergrund": modeBackground, "probelauf": modeDryRun, "zeigen": modeGuide}),
 	},
 	"en": {
 		{regexp.MustCompile(`^scroll (up|down|left|right)(?: (a (?:little )?bit|a little|a lot|a tad|way|a page|more))?$`), func(m []string) (instantAction, bool) {
@@ -210,9 +287,9 @@ var instantPhrases = map[string][]instantRule{
 }
 
 // typeRaw keeps the case of the text after "type".
-var typeRaw = regexp.MustCompile(`(?i)^\s*(?:please\s+)?type\s+(.+?)\s*$`)
+var typeRaw = regexp.MustCompile(`(?i)^\s*(?:(?:please|por favor|per favore|bitte)\s+)?(?:type|tape|taper|teclea|digite|digita|tippe|tipp)\s+(.+?)\s*$`)
 
-var politeRe = regexp.MustCompile(`^(?:please |can you |could you |ok |okay |now |and |then )+|(?: please| now| for me)+$`)
+var politeRe = regexp.MustCompile(`^(?:please |can you |could you |ok |okay |now |and |then |s'il te plaît |s’il te plaît |por favor |per favore |bitte )+|(?: please| now| for me|,? s'il te plaît|,? s’il te plaît|,? s'il vous plaît|,? s’il vous plaît|,? por favor|,? per favore|,? bitte)+$`)
 
 // parseInstant matches text against the instant phrases.
 func parseInstant(text string) (instantAction, bool) {
@@ -234,7 +311,7 @@ func parseInstant(text string) (instantAction, bool) {
 				}
 				if act.tool == "type_text" {
 					if m := typeRaw.FindStringSubmatch(strings.TrimRight(strings.TrimSpace(text), ".!?")); m != nil {
-						act.args["text"] = strings.Trim(m[1], `"'“”‘’`)
+						act.args["text"] = strings.Trim(m[1], `"'“”‘’«» `)
 					}
 				}
 				return act, true
@@ -250,6 +327,30 @@ var spokenKeyWords = map[string]string{
 	"space": "space", "spacebar": "space", "delete": "delete", "backspace": "delete", "up": "up", "down": "down",
 	"left": "left", "right": "right", "home": "home", "end": "end", "page up": "pageup", "page down": "pagedown",
 	"fn": "fn", "plus": "=", "minus": "-",
+	// French, Spanish, Portuguese, Italian and German names for the same keys.
+	"commande": "cmd", "contrôle": "ctrl", "majuscule": "shift", "maj": "shift", "entrée": "return", "échap": "escape",
+	"échappement": "escape", "espace": "space", "tabulation": "tab", "effacer": "delete", "supprimer": "delete",
+	"haut": "up", "bas": "down", "gauche": "left", "droite": "right",
+	"comando": "cmd", "mayúsculas": "shift", "mayús": "shift", "opción": "alt", "intro": "return",
+	"escapar": "escape", "espacio": "space", "tabulador": "tab", "borrar": "delete", "suprimir": "delete",
+	"arriba": "up", "abajo": "down", "izquierda": "left", "derecha": "right",
+	"controle": "ctrl", "opção": "alt", "espaço": "space", "apagar": "delete", "cima": "up", "baixo": "down", "esquerda": "left", "direita": "right",
+	"controllo": "ctrl", "maiusc": "shift", "maiuscolo": "shift", "opzione": "alt", "invio": "return", "spazio": "space",
+	"cancella": "delete", "alto": "up", "basso": "down", "giù": "down", "sinistra": "left", "destra": "right",
+	"befehl": "cmd", "befehlstaste": "cmd", "umschalt": "shift", "umschalttaste": "shift", "wahltaste": "alt",
+	"eingabe": "return", "eingabetaste": "return", "leertaste": "space", "tabulator": "tab", "löschen": "delete",
+	"rückschritt": "delete", "hoch": "up", "runter": "down", "oben": "up", "unten": "down", "links": "left", "rechts": "right",
+}
+
+// keyFiller are words around key names that mean nothing on their own
+// ("the key", "la touche", "die Taste", "la flèche du haut").
+var keyFiller = map[string]bool{
+	"the": true, "key": true, "keys": true, "arrow": true,
+	"la": true, "le": true, "les": true, "touche": true, "touches": true, "flèche": true, "du": true, "de": true, "vers": true,
+	"el": true, "los": true, "tecla": true, "teclas": true, "flecha": true, "hacia": true, "del": true,
+	"seta": true, "para": true, "do": true, "da": true,
+	"il": true, "lo": true, "tasto": true, "tasti": true, "freccia": true, "di": true, "verso": true, "su": true, "in": true,
+	"die": true, "der": true, "den": true, "taste": true, "tasten": true, "pfeil": true, "pfeiltaste": true, "nach": true,
 }
 
 // spokenKeys turns "command t" or "cmd+shift+t" into a key combo.
@@ -257,10 +358,16 @@ func spokenKeys(s string) (string, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	s = strings.ReplaceAll(s, "page up", "pageup")
 	s = strings.ReplaceAll(s, "page down", "pagedown")
-	s = strings.NewReplacer("+", " ", "-", " ", " and ", " ").Replace(s)
+	s = strings.NewReplacer("+", " ", "-", " ", " and ", " ", " et ", " ", " und ", " ").Replace(s)
 	var parts []string
-	for _, w := range strings.Fields(s) {
-		if w == "the" || w == "key" || w == "keys" {
+	words := strings.Fields(s)
+	// A one-letter article in front ("aperte a tecla enter", "o enter") is
+	// not the letter key.
+	if len(words) > 1 && (words[0] == "a" || words[0] == "o") {
+		words = words[1:]
+	}
+	for _, w := range words {
+		if keyFiller[w] {
 			continue
 		}
 		if k, ok := spokenKeyWords[w]; ok {
