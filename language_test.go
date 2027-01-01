@@ -224,3 +224,52 @@ func TestWorkflowInLanguages(t *testing.T) {
 		}
 	}
 }
+
+// TestDocsVoiceExamples checks the commands the website's docs give as
+// examples in each language.
+func TestDocsVoiceExamples(t *testing.T) {
+	number := []string{
+		"affiche les numéros", "clique sur 3", "tape bonjour dans 5",
+		"muestra los números", "haz clic en 3", "escribe hola en 5",
+		"mostre os números", "clique no 3", "digite olá no 5",
+		"mostra i numeri", "clicca su 3", "scrivi ciao nel 5",
+		"zeig die Nummern", "klicke auf 3", "schreib Hallo in 5",
+	}
+	for _, in := range number {
+		if _, ok := parseNumberCommand(in); !ok {
+			t.Errorf("number command %q", in)
+		}
+	}
+	instant := []string{
+		"appuie sur commande T", "tape bonjour", "clique", "double-clique", "clic droit", "mode arrière-plan",
+		"pulsa comando T", "teclea hola", "haz clic", "doble clic", "clic derecho", "modo segundo plano",
+		"aperte comando T", "digite olá", "clique", "duplo clique", "clique com o botão direito", "modo segundo plano",
+		"premi comando T", "digita ciao", "clicca", "doppio clic", "clic destro", "modalità in background",
+		"drücke Befehl T", "tippe Hallo", "klick", "Doppelklick", "Rechtsklick", "Hintergrundmodus",
+	}
+	for _, in := range instant {
+		if act, ok := parseInstant(in); !ok {
+			t.Errorf("instant %q", in)
+		} else if act.tool == "press_key" && act.args["keys"] != "cmd+t" {
+			t.Errorf("instant %q: keys %v", in, act.args["keys"])
+		}
+	}
+	for _, in := range []string{"ouvre Safari", "abre Safari", "abra o Safari", "apri Safari", "öffne Safari"} {
+		if target, _, _, ok := quickOpen(in); !ok || target != "Safari" {
+			t.Errorf("quick open %q: %q", in, target)
+		}
+	}
+	list := []PilotWorkflow{{ID: "1", Name: "rapport hebdo"}, {ID: "2", Name: "informe semanal"}, {ID: "3", Name: "relatório semanal"}, {ID: "4", Name: "report settimanale"}, {ID: "5", Name: "Wochenbericht"}}
+	wf := map[string]string{
+		"lance le workflow rapport hebdo avec semaine = 12":      "semaine",
+		"ejecuta el flujo informe semanal con semana = 12":       "semana",
+		"executa o fluxo relatório semanal com semana = 12":      "semana",
+		"esegui il flusso report settimanale con settimana = 12": "settimana",
+		"starte den Workflow Wochenbericht mit Woche = 12":       "woche",
+	}
+	for in, key := range wf {
+		if _, vals, ok := matchWorkflow(in, list); !ok || vals[key] != "12" {
+			t.Errorf("workflow %q: %v %v", in, vals, ok)
+		}
+	}
+}
