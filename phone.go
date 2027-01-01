@@ -308,7 +308,7 @@ func (a *App) phoneHandler() http.Handler {
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; worker-src 'self'; manifest-src 'self'")
 		w.Header().Set("Permissions-Policy", "microphone=(self)")
 		w.Header().Set("X-Frame-Options", "DENY")
-		_, _ = io.WriteString(w, mobileHTML)
+		_, _ = io.WriteString(w, mobilePage(a.replyLanguage()))
 	})
 	for path, typ := range map[string]string{"/sw.js": "text/javascript", "/manifest.webmanifest": "application/manifest+json", "/icon-180.png": "image/png", "/icon-512.png": "image/png"} {
 		data, _ := phoneWeb.ReadFile("phoneweb" + path)

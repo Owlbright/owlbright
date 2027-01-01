@@ -20,6 +20,8 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -314,5 +316,54 @@ func fakeWAV() []byte {
 func TestPilotNotifiesOnlyAwayTasks(t *testing.T) {
 	if !pilotNotifies("phone") || !pilotNotifies("schedule") || pilotNotifies("") {
 		t.Fatal("wrong sources")
+	}
+}
+
+// TestPhoneTextComplete checks that every text the phone page shows, and
+// every message the Mac sends it, is translated in all five languages.
+func TestPhoneTextComplete(t *testing.T) {
+	keys := map[string]bool{}
+	for _, re := range []*regexp.Regexp{regexp.MustCompile(`L\('((?:[^'\\]|\\.)*)'`), regexp.MustCompile(`L\("((?:[^"\\]|\\.)*)"`), phoneHolderRe} {
+		for _, m := range re.FindAllStringSubmatch(mobileHTML, -1) {
+			if m[1] != "LANG" && m[1] != "DICT" {
+				keys[m[1]] = true
+			}
+		}
+	}
+	// What the Mac can answer with, and the notifications.
+	for _, k := range []string{"That code is wrong or has expired. Get a new one on your Mac: Settings → Phone → Pair a phone.", "Pilot from the phone is off. Turn it on in Owlbright → Settings → Phone.",
+		"Notifications are off on this phone.", "That push service isn't supported.", "The recording is too long.", "The recording was empty.", "Pairing failed", "Pilot is unavailable",
+		"Notifications weren't allowed.", "Couldn't understand that", "Pilot needs your OK", "Tap to see the step and answer.", "Pilot has a question", "Tap to answer.",
+		"Pilot couldn't finish", "Tap to see what happened.", "Pilot finished", "Tap to see the result.", "Notifications work."} {
+		keys[k] = true
+	}
+	if len(keys) < 50 {
+		t.Fatalf("only found %d texts", len(keys))
+	}
+	for _, lang := range []string{"fr", "es", "pt", "it", "de"} {
+		for k := range keys {
+			if phoneText[lang][k] == "" {
+				t.Errorf("%s: missing %q", lang, k)
+			}
+		}
+	}
+	// The messages the handlers send really are those keys.
+	src, _ := os.ReadFile("phone.go")
+	push, _ := os.ReadFile("phone_push.go")
+	for _, m := range regexp.MustCompile(`"error": "([A-Z][^"]+)"`).FindAllStringSubmatch(string(src)+string(push), -1) {
+		if phoneText["fr"][m[1]] == "" {
+			t.Errorf("untranslated message from the Mac: %q", m[1])
+		}
+	}
+}
+
+func TestMobilePageLanguage(t *testing.T) {
+	fr := mobilePage("fr")
+	if !strings.Contains(fr, `<html lang="fr">`) || !strings.Contains(fr, `placeholder="Message"`) || !strings.Contains(fr, `aria-label="Nouvelle discussion"`) || !strings.Contains(fr, `"Jumeler ce téléphone"`) || strings.Contains(fr, "{{") {
+		t.Fatal("French page not filled in")
+	}
+	en := mobilePage("zz")
+	if !strings.Contains(en, `<html lang="en">`) || !strings.Contains(en, "var T={};") || strings.Contains(en, "{{") {
+		t.Fatal("English page not filled in")
 	}
 }

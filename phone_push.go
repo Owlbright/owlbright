@@ -234,6 +234,8 @@ func (a *App) phoneNotify(title, body, tag string) {
 	if !st.Phone.Enabled {
 		return
 	}
+	lang := a.replyLanguage()
+	title, body = phoneT(lang, title), phoneT(lang, body)
 	for _, d := range st.Phone.Devices {
 		if d.Push == nil {
 			continue
@@ -302,7 +304,7 @@ func (a *App) phonePushSubscribe(w http.ResponseWriter, r *http.Request, dev Pai
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		if err := a.pushSend(ctx, *dev.Push, map[string]string{"title": "Owlbright", "body": "Notifications work.", "tag": "test"}); err != nil {
+		if err := a.pushSend(ctx, *dev.Push, map[string]string{"title": "Owlbright", "body": phoneT(a.replyLanguage(), "Notifications work."), "tag": "test"}); err != nil {
 			phoneJSON(w, 502, map[string]string{"error": err.Error()})
 			return
 		}
