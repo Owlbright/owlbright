@@ -1,3 +1,4 @@
+import CodingSettings from "./CodingSettings";
 import { useEffect, useState } from "react";
 import { cloudCompany, isCLI, isCloud, type Endpoint, type MCPServerStatus, type Settings, type Theme } from "../types";
 import CLIModelStatus from "./CLIModelSettings";
@@ -12,8 +13,8 @@ import PilotSettings from "./PilotSettings";
 import { UpdateSettings } from "./UpdateNotice";
 
 import { LANGUAGES, tx } from "../i18n";
-export type Tab = "general" | "endpoints" | "pilot" | "tools" | "prompts" | "voice" | "schedules" | "phone" | "integrations" | "server" | "data";
-const MAIN_TABS: Tab[] = ["general", "endpoints", "pilot", "tools", "voice", "phone", "data"];
+export type Tab = "general" | "endpoints" | "pilot" | "tools" | "prompts" | "voice" | "schedules" | "phone" | "coding" | "integrations" | "server" | "data";
+const MAIN_TABS: Tab[] = ["general", "endpoints", "pilot", "tools", "voice", "phone", "coding", "data"];
 export const ADVANCED_TABS: Tab[] = ["prompts", "schedules", "integrations", "server"];
 
 interface Props {
@@ -34,6 +35,7 @@ const TAB_LABEL: Record<Tab, string> = {
   voice: tx("Voice"),
   schedules: tx("Schedules"),
   phone: tx("Phone"),
+  coding: tx("Coding"),
   integrations: tx("Other apps"),
   server: tx("ds4 server"),
   data: tx("Data"),
@@ -348,6 +350,8 @@ export default function SettingsModal({ settings, statuses, initialTab, onClose,
           {tab === "schedules" && <ScheduleSettings s={s} setS={setS} />}
 
           {tab === "phone" && <PhoneSettings s={s} setS={setS} onApply={() => save(false)} />}
+
+          {tab === "coding" && <CodingSettings s={s} setS={setS} />}
 
           {tab === "integrations" && (
             <IntegrationSettings

@@ -70,6 +70,7 @@ export interface PairedDevice {
 export interface PhoneConfig {
   enabled: boolean;
   allowPilot?: boolean;
+  allowCoding?: boolean;
   port: number;
   devices: PairedDevice[];
   https?: boolean;
@@ -360,6 +361,7 @@ export interface Settings {
   autoTitle: boolean;
   voice: VoiceConfig;
   phone: PhoneConfig;
+  coding?: CodingConfig;
   schedules: Schedule[];
   testSuites: TestSuite[];
   mediaEnabled: boolean;
@@ -718,4 +720,39 @@ export interface UpdateInfo {
   url: string;
   command: string;
   error?: string;
+}
+
+export interface CodingConfig {
+  folders?: string[];
+  autoEdits?: boolean;
+}
+
+export interface CodingEntry {
+  kind: "user" | "text" | "tool" | "ask" | "answer" | "error" | "done";
+  text: string;
+  detail?: string;
+  at: number;
+}
+
+export interface CodingAsk {
+  id: string;
+  kind: "command" | "edit" | "tool" | "question" | "permission";
+  title: string;
+  detail?: string;
+  options?: string[];
+  session: boolean;
+}
+
+export interface CodingSession {
+  id: string;
+  agent: string;
+  folder: string;
+  title: string;
+  status: "starting" | "working" | "waiting" | "idle" | "stopped" | "error";
+  source: string;
+  error?: string;
+  started: number;
+  updated: number;
+  log: CodingEntry[];
+  ask?: CodingAsk;
 }

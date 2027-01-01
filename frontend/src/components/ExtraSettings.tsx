@@ -30,7 +30,7 @@ export function PromptSettings({ prompts, onChange }: { prompts: Prompt[]; onCha
 
 // ---------- Integrations ----------
 
-function Copy({ text, label = "Copy" }: { text: string; label?: string }) {
+export function Copy({ text, label = "Copy" }: { text: string; label?: string }) {
   const [done, setDone] = useState(false);
   return (
     <button className="link small" onClick={async () => { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); }}>
@@ -39,7 +39,7 @@ function Copy({ text, label = "Copy" }: { text: string; label?: string }) {
   );
 }
 
-function Snippet({ title, code }: { title: string; code: string }) {
+export function Snippet({ title, code }: { title: string; code: string }) {
   return (
     <div className="snippet">
       <div className="row"><span className="small grow">{title}</span><Copy text={code} /></div>

@@ -16,6 +16,7 @@ interface Props {
   onPilot: () => void;
   onModels: () => void;
   onTests?: () => void;
+  onCoding?: () => void;
   collapsed: boolean;
   onToggle: () => void;
   projects: Project[];
@@ -105,6 +106,10 @@ export default function Sidebar(p: Props) {
         </button>
         <button className="side-nav-item" onClick={p.onModels} title={tx("Installed models, downloads, disk space")}>
           <ModelsIcon />{" "}{tx("Models")}</button>
+        {p.onCoding && (
+          <button className="side-nav-item" onClick={p.onCoding} title={tx("Run Claude Code or Codex in a project and answer it from here or your phone")}>
+            <CodingIcon />{" "}{tx("Coding")}</button>
+        )}
         {p.onTests && (
           <button className="side-nav-item" onClick={p.onTests} title={tx("Compare models on your own prompts")}>
             <TestsIcon />{" "}{tx("Model tests")}</button>
@@ -225,3 +230,12 @@ export const TestsIcon = () => (
 export const ImageIcon = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-5-5L5 21" /></svg>
 );
+
+function CodingIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="8 6 2 12 8 18" />
+      <polyline points="16 6 22 12 16 18" />
+    </svg>
+  );
+}

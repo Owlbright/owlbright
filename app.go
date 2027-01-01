@@ -17,8 +17,10 @@ import (
 
 // App is the object the frontend calls (window.go.main.App.*).
 type App struct {
-	ctx   context.Context
-	store *Store
+	ctx context.Context
+	// coding holds the running coding agents (coding.go).
+	coding codingManager
+	store  *Store
 	// sysLang caches the macOS language (language.go).
 	sysLang string
 	chat    *ChatService
@@ -118,6 +120,7 @@ func (a *App) shutdown(ctx context.Context) {
 	a.closeKokoro()
 	a.CancelRecording()
 	a.closePilot()
+	a.closeCoding()
 	stopWarmCLI()
 	var wg sync.WaitGroup
 	if a.mcp != nil {
@@ -726,6 +729,27 @@ func (b apiBridge) Prepare(ctx context.Context, ep Endpoint) (func(), error) {
 		return nil, err
 	}
 	return release, nil
+}
+
+func (b apiBridge) EnsureContext(ctx context.Context, ep Endpoint, model string, min int) {
+	if ep.Kind != "lmstudio" || model == "" {
+		return
+	}
+	want := max(ep.ContextTokens, min)
+	if want > 65536 {
+		want = 65536
+	}
+	_, _ = lmEnsureContext(ctx, ep, model, want, func(string) {})
+}
+
+// CodingToolModels lists the model names coding tools can use through the
+// local API.
+func (a *App) CodingToolModels() []string {
+	var out []string
+	for _, m := range apiModels(a.GetSettings()) {
+		out = append(out, m.ID)
+	}
+	return out
 }
 
 func (b apiBridge) APITools() ToolProvider {

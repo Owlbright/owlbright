@@ -18,12 +18,13 @@ import type {
   StatusEvent,
   ToolEvent,
 } from "./types";
-import { api, errText, newId, onEvent } from "./api";
+import { api, errText, inWails, newId, onEvent } from "./api";
 import { UpdateNotice } from "./components/UpdateNotice";
 import Sidebar from "./components/Sidebar";
 import MessageView, { answerOf, BranchSwitch } from "./components/MessageView";
 import Composer, { type ComposerHandle } from "./components/Composer";
 import SettingsModal, { type Tab } from "./components/SettingsModal";
+import CodingModal from "./components/CodingModal";
 import ModelPicker from "./components/ModelPicker";
 import ToolsMenu from "./components/ToolsMenu";
 import CompareMenu, { targetLabel, type Target } from "./components/CompareMenu";
@@ -76,7 +77,7 @@ export default function App() {
   const [statusLines, setStatusLines] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<ServerStatus | null>(null);
   const [mcp, setMcp] = useState<MCPServerStatus[]>([]);
-  const [showSettings, setShowSettings] = useState<Tab | null>(null);
+  const [showSettings, setShowSettings] = useState<Tab | null>(() => (!inWails() && (new URLSearchParams(location.search).get("settings") as Tab)) || null);
   const [projectModal, setProjectModal] = useState<{ project: Project | null } | null>(null);
   const [palette, setPalette] = useState(false);
   const [quick, setQuick] = useState<{ convId: string | null; text: string } | null>(null);
@@ -88,6 +89,12 @@ export default function App() {
   const [banner, setBanner] = useState<Banner>(null);
   const [library, setLibrary] = useState(false);
   const [tests, setTests] = useState(false);
+  // In a plain browser, ?coding opens the coding panel and ?settings=<tab> a settings tab (for previews).
+  const [coding, setCoding] = useState(() => !inWails() && new URLSearchParams(location.search).has("coding"));
+  const [codingAgents, setCodingAgents] = useState<string[]>([]);
+  useEffect(() => {
+    api.codingAgents().then(setCodingAgents).catch(() => {});
+  }, []);
   const [pilot, setPilot] = useState(false);
   const [panel, setPanel] = useState<PanelItem | null>(null);
   const [fit, setFit] = useState<{ fit: FitCheck; resolve: (ok: boolean) => void } | null>(null);
@@ -702,11 +709,12 @@ export default function App() {
     ...settings.endpoints.filter((e) => adv && e.id !== settings.activeEndpoint).map((e) => ({ id: "cmp-" + e.id, label: tx("Compare with: {name}", { name: e.name }), group: "Models", run: () => setCompare({ endpointId: e.id, model: "" }) })),
     { id: "library", label: tx("Model library: installed models, downloads, disk space"), group: "Models", run: () => setLibrary(true) },
     ...(adv ? [{ id: "testing", label: tx("Model testing: compare models on your own prompts"), group: "Models", run: () => setTests(true) }] : []),
+    { id: "coding", label: tx("Coding: run Claude Code or Codex in a project"), group: "Commands", run: () => setCoding(true) },
     { id: "proj-all", label: tx("Show all chats"), group: "Projects", run: () => setActiveProject(null) },
     ...projects.map((p) => ({ id: "proj-" + p.id, label: tx("Open project: {name}", { name: p.name }), group: "Projects", run: () => { setActiveProject(p.id); newChat(); } })),
-    ...(["general", "endpoints", "pilot", "tools", "voice", "phone", "data", ...(adv ? ["prompts", "schedules", "integrations", "server"] : [])] as Tab[]).map((t) => ({
+    ...(["general", "endpoints", "pilot", "tools", "voice", "phone", "coding", "data", ...(adv ? ["prompts", "schedules", "integrations", "server"] : [])] as Tab[]).map((t) => ({
       id: "set-" + t,
-      label: tx("Settings: {v0}", { v0: { general: tx("General, appearance, open at login"), endpoints: tx("Models"), pilot: tx("Pilot and privacy (never-touch apps)"), tools: tx("Tools (images, web search, MCP)"), prompts: tx("Prompts"), voice: tx("Voice (speech input, read aloud)"), schedules: tx("Scheduled prompts"), phone: tx("Phone access (Tailscale)"), integrations: tx("Other apps (API, Claude Code, Shortcuts)"), server: tx("ds4 server"), data: tx("Data, encryption and import") }[t] }),
+      label: tx("Settings: {v0}", { v0: { general: tx("General, appearance, open at login"), endpoints: tx("Models"), pilot: tx("Pilot and privacy (never-touch apps)"), tools: tx("Tools (images, web search, MCP)"), prompts: tx("Prompts"), voice: tx("Voice (speech input, read aloud)"), schedules: tx("Scheduled prompts"), phone: tx("Phone access (Tailscale)"), coding: tx("Coding agents and coding tools"), integrations: tx("Other apps (API, Claude Code, Shortcuts)"), server: tx("ds4 server"), data: tx("Data, encryption and import") }[t] }),
       hint: t === "general" ? "⌘," : undefined,
       group: "Settings",
       run: () => setShowSettings(t),
@@ -834,6 +842,7 @@ export default function App() {
         onPilot={() => setPilot(true)}
         onModels={() => setLibrary(true)}
         onTests={settings.showAdvanced ? () => setTests(true) : undefined}
+        onCoding={codingAgents.length > 0 || settings.showAdvanced || (settings.coding?.folders ?? []).length > 0 ? () => setCoding(true) : undefined}
         collapsed={collapsed}
         onToggle={() => setCollapsed(!collapsed)}
         projects={projects}
@@ -1016,6 +1025,7 @@ export default function App() {
         />
       )}
       {pilot && <PilotModal settings={settings} onSave={(p) => saveSettings({ ...settings, pilot: p })} onClose={() => setPilot(false)} />}
+      {coding && <CodingModal settings={settings} onClose={() => setCoding(false)} onOpenSettings={() => { setCoding(false); setShowSettings("coding"); }} />}
       {tests && <TestsModal settings={settings} onSaveSuites={(testSuites) => void saveSettings({ ...settings, testSuites })} onClose={() => setTests(false)} />}
       {fit && <FitDialog fit={fit.fit} onCancel={() => fit.resolve(false)} onContinue={() => fit.resolve(true)} />}
     </div>

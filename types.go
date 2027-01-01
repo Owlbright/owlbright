@@ -58,9 +58,12 @@ type PhoneConfig struct {
 	Enabled bool `json:"enabled"`
 	// AllowPilot lets paired phones give Pilot tasks and answer its
 	// approvals. Off unless the user turns it on.
-	AllowPilot bool           `json:"allowPilot"`
-	Port       int            `json:"port"`
-	Devices    []PairedDevice `json:"devices"`
+	AllowPilot bool `json:"allowPilot"`
+	// AllowCoding lets paired phones start coding agents in the project
+	// folders chosen on the Mac and answer their questions. Off by default.
+	AllowCoding bool           `json:"allowCoding,omitempty"`
+	Port        int            `json:"port"`
+	Devices     []PairedDevice `json:"devices"`
 	// HTTPS serves the phone page with a Tailscale certificate, which the
 	// phone needs for notifications and the microphone. Off by default:
 	// Tailscale certificates put the Mac's Tailscale name in public
@@ -156,8 +159,10 @@ type Settings struct {
 	AutoTitle   bool              `json:"autoTitle"`
 	Voice       VoiceConfig       `json:"voice"`
 	Phone       PhoneConfig       `json:"phone"`
-	Schedules   []Schedule        `json:"schedules"`
-	TestSuites  []TestSuite       `json:"testSuites"`
+	// Coding runs the user's own coding agents in folders they chose.
+	Coding     CodingConfig `json:"coding"`
+	Schedules  []Schedule   `json:"schedules"`
+	TestSuites []TestSuite  `json:"testSuites"`
 	// MediaEnabled offers the model image and video generation tools.
 	MediaEnabled bool `json:"mediaEnabled"`
 	// Search is the built-in web search through Brave's API (websearch.go).
@@ -400,4 +405,14 @@ type PilotRecipe struct {
 type SearchConfig struct {
 	BraveKey           string `json:"braveKey,omitempty"`
 	BraveKeyInKeychain bool   `json:"braveKeyInKeychain,omitempty"`
+}
+
+// CodingConfig is for coding agents (Claude Code, Codex) run by Owlbright.
+type CodingConfig struct {
+	// Folders are the projects agents may work in. The phone can only pick
+	// from these.
+	Folders []string `json:"folders,omitempty"`
+	// AutoEdits lets agents change files inside the project without asking.
+	// Commands still ask.
+	AutoEdits bool `json:"autoEdits,omitempty"`
 }

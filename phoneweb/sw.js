@@ -1,4 +1,4 @@
-// Owlbright phone page: shows Pilot notifications. It caches nothing; the
+// Owlbright phone page: shows Pilot and coding agent notifications. It caches nothing; the
 // page always comes from the Mac.
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim()); });
@@ -10,7 +10,7 @@ self.addEventListener('push', function (e) {
     tag: d.tag || 'owlbright',
     icon: '/icon-180.png',
     badge: '/icon-180.png',
-    data: { url: d.tag && d.tag.indexOf('pilot') === 0 ? '/#pilot' : '/' }
+    data: { url: !d.tag ? '/' : d.tag.indexOf('pilot') === 0 ? '/#pilot' : d.tag.indexOf('coding-') === 0 ? '/#code=' + d.tag.slice(7) : '/' }
   }));
 });
 self.addEventListener('notificationclick', function (e) {

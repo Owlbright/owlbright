@@ -7,6 +7,7 @@ let mockWorkflows: PilotWorkflow[] = [
     steps: [{ tool: "mail_draft", args: { to: "team@example.com", subject: "Weekly report, {week}", body: "Hi all, here is the report for {week}." }, desc: "draft an email to team@example.com" }] },
 ];
 import { smallDone, mockExtra } from "./mockExtra";
+import { mockCoding } from "./mockCoding";
 
 type Listener = (d: unknown) => void;
 const listeners = new Map<string, Set<Listener>>();
@@ -49,6 +50,7 @@ let settings: Settings = {
   autoTitle: true,
   voice: { whisperModel: "base", language: "auto", sayVoice: "Kokoro Heart (American, female)", sayRate: 0 },
   phone: { enabled: false, port: 8687, devices: [] },
+  coding: { folders: ["/Users/me/Projects/shop", "/Users/me/Projects/api"] },
   schedules: [],
   testSuites: [{ id: "suite-default", name: "Everyday mix", prompts: ["Explain the difference between a mutex and a channel in Go.", "Write a polite two-sentence email declining a meeting.", "A train leaves at 14:35 and arrives at 18:10. How long is the trip?"] }],
   theme: "dark",
@@ -528,6 +530,8 @@ export async function mockBackend(method: string, args: unknown[]): Promise<unkn
     case "DataDir":
       return "~/Library/Application Support/Owlbright";
   }
+  const coding = await mockCoding(method, args, () => settings, (s) => (settings = s));
+  if (coding !== undefined) return coding === null ? undefined : coding;
   const extra = await mockExtra(method, args, () => settings, (s) => (settings = s), convs, projects);
   if (extra !== undefined) return extra === null ? undefined : extra;
   throw new Error(`mock: unknown method ${method}`);

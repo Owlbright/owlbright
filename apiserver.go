@@ -31,7 +31,15 @@ type apiBackend interface {
 	Prepare(ctx context.Context, ep Endpoint) (release func(), err error)
 	APITools() ToolProvider // nil when tools aren't allowed over the API
 	QuickAsk(text string)
+	// EnsureContext makes sure a model is loaded with at least min tokens
+	// of context (LM Studio loads on demand with 8K).
+	EnsureContext(ctx context.Context, ep Endpoint, model string, min int)
 }
+
+// apiToolContext is the least context a request with tools gets. Coding
+// tools send long system prompts and tool lists; at LM Studio's on-demand
+// 8K the middle of the prompt is silently cut.
+const apiToolContext = 32768
 
 type APIServer struct {
 	b   apiBackend
@@ -134,26 +142,32 @@ func (s *APIServer) guard(next http.Handler) http.Handler {
 	})
 }
 
-func (s *APIServer) models(w http.ResponseWriter, r *http.Request) {
-	st := s.b.Settings()
+type apiModel struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	OwnedBy string `json:"owned_by"`
+}
+
+// apiModels is what GET /v1/models lists: local models only.
+func apiModels(st Settings) []apiModel {
 	cs := NewChatService(func(string, any) {})
-	type model struct {
-		ID      string `json:"id"`
-		Object  string `json:"object"`
-		OwnedBy string `json:"owned_by"`
-	}
-	list := []model{{ID: "default", Object: "model", OwnedBy: "owlbright"}}
+	list := []apiModel{{ID: "default", Object: "model", OwnedBy: "owlbright"}}
 	for _, ep := range st.Endpoints {
 		if isCloud(ep) {
 			continue
 		}
-		list = append(list, model{ID: ep.ID, Object: "model", OwnedBy: ep.Name})
+		list = append(list, apiModel{ID: ep.ID, Object: "model", OwnedBy: ep.Name})
 		if ids, err := cs.ListModels(ep); err == nil {
 			for _, id := range ids {
-				list = append(list, model{ID: ep.ID + "/" + id, Object: "model", OwnedBy: ep.Name})
+				list = append(list, apiModel{ID: ep.ID + "/" + id, Object: "model", OwnedBy: ep.Name})
 			}
 		}
 	}
+	return list
+}
+
+func (s *APIServer) models(w http.ResponseWriter, r *http.Request) {
+	list := apiModels(s.b.Settings())
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": list})
 }
@@ -190,6 +204,9 @@ func (s *APIServer) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	if model != "" {
 		body["model"] = model
+		if tools, _ := body["tools"].([]any); len(tools) > 0 {
+			s.b.EnsureContext(r.Context(), ep, model, apiToolContext)
+		}
 	} else {
 		delete(body, "model")
 	}

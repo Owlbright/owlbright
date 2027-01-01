@@ -307,6 +307,7 @@ func ownSlices(st Settings) Settings {
 	st.Pilot.Recipes = slices.Clone(st.Pilot.Recipes)
 	st.MCPServers = slices.Clone(st.MCPServers)
 	st.Prompts = slices.Clone(st.Prompts)
+	st.Coding.Folders = slices.Clone(st.Coding.Folders)
 	return st
 }
 
@@ -350,6 +351,7 @@ func endpointKind(e Endpoint) string {
 // normalizeSettings fills gaps and keeps the managed endpoint pointed at the
 // port ds4-server is started on.
 func normalizeSettings(st Settings) Settings {
+	st.Coding.Folders = cleanCodingFolders(st.Coding.Folders)
 	def := DefaultSettings()
 	if st.Server.Port == 0 {
 		st.Server.Port = def.Server.Port

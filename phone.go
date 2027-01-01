@@ -327,6 +327,7 @@ func (a *App) phoneHandler() http.Handler {
 	mux.HandleFunc("/api/chat", a.phoneAuth(a.phoneChat))
 	mux.HandleFunc("/api/send", a.phoneAuth(a.phoneSend))
 	mux.HandleFunc("/api/pilot", a.phoneAuth(a.phonePilot))
+	mux.HandleFunc("/api/coding", a.phoneAuth(a.phoneCoding))
 	mux.HandleFunc("/api/signout", a.phoneAuth(a.phoneSignOut))
 	return a.phoneGuard(mux)
 }
@@ -471,7 +472,7 @@ func (a *App) phoneState(w http.ResponseWriter, r *http.Request, dev PairedDevic
 		eps = append(eps, ep{e.ID, e.Name, e.Model})
 	}
 	phoneJSON(w, 200, map[string]any{"device": dev.Name, "endpoints": eps, "activeEndpoint": st.ActiveEndpoint, "activeModel": st.ActiveModel,
-		"pilot": st.Phone.AllowPilot && st.Pilot.Enabled})
+		"pilot": st.Phone.AllowPilot && st.Pilot.Enabled, "coding": st.Phone.AllowCoding})
 }
 
 func (a *App) phoneChats(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
@@ -772,4 +773,72 @@ func (a *App) phoneTranscribeFile(path string) (string, error) {
 		return phoneTranscribeHook(path)
 	}
 	return a.transcribeFile(path)
+}
+
+// phoneCoding lists coding agent sessions, shows one, starts one in a
+// project folder chosen on the Mac, sends a follow-up, answers a question or
+// stops. Only when the user allowed coding agents from the phone.
+func (a *App) phoneCoding(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	st := a.GetSettings()
+	if !st.Phone.AllowCoding {
+		phoneJSON(w, 403, map[string]string{"error": "Coding agents from the phone are off. Turn them on in Owlbright → Settings → Coding."})
+		return
+	}
+	if r.Method == http.MethodPost {
+		var in struct {
+			Action   string `json:"action"` // start | send | answer | stop | end
+			ID       string `json:"id"`
+			Agent    string `json:"agent"`
+			Folder   string `json:"folder"`
+			Text     string `json:"text"`
+			AskID    string `json:"askId"`
+			Decision string `json:"decision"`
+		}
+		if json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&in) != nil {
+			phoneJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		var err error
+		switch in.Action {
+		case "start":
+			var s CodingSession
+			s, err = a.startCodingFrom(in.Agent, in.Folder, in.Text, "phone")
+			in.ID = s.ID
+		case "send":
+			err = a.CodingSend(in.ID, in.Text)
+		case "answer":
+			err = a.CodingAnswer(in.ID, in.AskID, in.Decision, strings.TrimSpace(in.Text))
+		case "stop":
+			err = a.CodingStop(in.ID)
+		case "end":
+			err = a.CodingEnd(in.ID)
+		default:
+			phoneJSON(w, 400, map[string]string{"error": "unknown action"})
+			return
+		}
+		if err != nil {
+			phoneJSON(w, 409, map[string]string{"error": err.Error(), "id": in.ID})
+			return
+		}
+		if in.ID != "" {
+			if s, err := a.CodingSession(in.ID); err == nil {
+				phoneJSON(w, 200, s)
+				return
+			}
+		}
+	}
+	if id := r.URL.Query().Get("id"); id != "" {
+		s, err := a.CodingSession(id)
+		if err != nil {
+			phoneJSON(w, 404, map[string]string{"error": err.Error()})
+			return
+		}
+		phoneJSON(w, 200, s)
+		return
+	}
+	folders := []string{}
+	for _, f := range st.Coding.Folders {
+		folders = append(folders, f)
+	}
+	phoneJSON(w, 200, map[string]any{"agents": a.CodingAgents(), "folders": folders, "sessions": a.CodingSessions()})
 }

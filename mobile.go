@@ -62,6 +62,17 @@ select{border:1px solid var(--border);background:var(--card);border-radius:8px;p
 .set p{margin:6px 0;color:var(--muted);font-size:14px}
 .set .btns{margin-top:10px}
 .set label{display:flex;gap:10px;align-items:center}
+.code-form{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+.code-form select{max-width:100%;font-size:15px;padding:8px}
+.code-log{font-size:14px}
+.code-log .u{margin:8px 0 8px auto;background:var(--user);padding:8px 12px;border-radius:14px;width:fit-content;max-width:85%;white-space:pre-wrap}
+.code-log .t{margin:6px 0;white-space:pre-wrap;word-wrap:break-word}
+.code-log .k{color:var(--muted);font:12px ui-monospace,Menlo,monospace;border-left:2px solid var(--border);padding-left:8px;margin:3px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.code-log .a{color:var(--muted);font-size:13px;margin:3px 0}
+.code-log .e{color:var(--danger);font-size:13px;margin:3px 0;white-space:pre-wrap}
+.code-log .d{color:#2f8f5b;font-size:12px;text-transform:uppercase;letter-spacing:.04em;margin-top:6px}
+.ask pre{background:var(--code);border-radius:8px;padding:8px;font-size:12px;white-space:pre-wrap;word-break:break-word;max-height:40vh;overflow:auto;margin:0 0 10px}
+.wait,.list small.wait{color:#b26a00}
 </style>
 </head>
 <body>
@@ -95,6 +106,7 @@ var state={view:'list',chat:null,endpoints:[],busy:false,ctrl:null,pilot:false,t
 var hash=location.hash||'',qrCode='',openPilot=false;
 var hm=hash.match(/pair=(\d{6})/);if(hm)qrCode=hm[1];
 if(hash.indexOf('pilot')>=0)openPilot=true;
+var cm=hash.match(/code(?:=([0-9a-f]+))?/),openCode=cm?(cm[1]||''):null;
 if(hash)history.replaceState(null,'',location.pathname);
 var canMic=!!(window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
 if('serviceWorker' in navigator&&window.isSecureContext){navigator.serviceWorker.register('/sw.js').catch(function(){})}
@@ -130,10 +142,10 @@ function boot(){
     return r.json();
   }).then(function(s){
     if(!s)return;
-    state.endpoints=s.endpoints;state.pilot=!!s.pilot;
+    state.endpoints=s.endpoints;state.pilot=!!s.pilot;state.coding=!!s.coding;
     var sel=$('model');sel.innerHTML='';
     s.endpoints.forEach(function(e){var o=document.createElement('option');o.value=e.ID;o.textContent=e.Name;if(e.ID===s.activeEndpoint)o.selected=true;sel.appendChild(o)});
-    if(openPilot&&state.pilot){openPilot=false;showPilot()}else showList();
+    if(openPilot&&state.pilot){openPilot=false;showPilot()}else if(openCode!==null&&state.coding){var oc=openCode;openCode=null;if(oc)showCodeSession(oc);else showCode()}else showList();
   }).catch(function(){$('main').innerHTML='<p class="err">'+esc(L("Can't reach your Mac. Is Owlbright open and Tailscale connected?"))+'</p>'});
 }
 function showList(){
@@ -141,11 +153,12 @@ function showList(){
   $('back').classList.add('hidden');$('new').classList.remove('hidden');$('gear').classList.remove('hidden');$('model').classList.add('hidden');$('composer').classList.add('hidden');
   $('title').textContent=L('Chats');
   api('/api/chats').then(function(r){return r.json()}).then(function(list){
-    var h='<div class="list">'+(state.pilot?'<a href="#" id="pilotTop"><b>Pilot</b><br><small>'+L('Give your Mac a task')+'</small></a>':'')+'<a href="#" id="newTop"><b>'+L('New chat')+'</b></a>';
+    var h='<div class="list">'+(state.pilot?'<a href="#" id="pilotTop"><b>Pilot</b><br><small>'+L('Give your Mac a task')+'</small></a>':'')+(state.coding?'<a href="#" id="codeTop"><b>'+L('Code')+'</b><br><small>'+L('Coding agents on your Mac')+'</small></a>':'')+'<a href="#" id="newTop"><b>'+L('New chat')+'</b></a>';
     (list||[]).forEach(function(c){h+='<a href="#" data-id="'+esc(c.id)+'">'+esc(c.title||L('Untitled'))+'<br><small>'+new Date(c.updatedAt).toLocaleString()+'</small></a>'});
     $('main').innerHTML=h+'</div>';
     $('newTop').onclick=function(e){e.preventDefault();openChat(null)};
     if($('pilotTop'))$('pilotTop').onclick=function(e){e.preventDefault();showPilot()};
+    if($('codeTop'))$('codeTop').onclick=function(e){e.preventDefault();showCode()};
     Array.prototype.forEach.call(document.querySelectorAll('.list a[data-id]'),function(a){a.onclick=function(e){e.preventDefault();openChat(a.getAttribute('data-id'))}});
   });
 }
@@ -217,6 +230,93 @@ function pilotCall(body){
     // A spoken answer goes in the box; you check it and send it.
     if($('pansm'))$('pansm').onclick=function(){var b=$('pansm');mic(b,function(t){if($('pans')){$('pans').value=t;$('pans').focus()}})};
   }).catch(function(){});
+}
+// ---- Coding agents ----
+function agentName(a){return a==='codex'?'Codex':'Claude Code'}
+function shortPath(p){return String(p).replace(/^\/Users\/[^\/]+/,'~')}
+function codeStatus(st){return {starting:L('Starting…'),working:L('Working…'),waiting:L('Needs your OK'),idle:L('Waiting for your next message'),stopped:L('Ended'),error:L('Stopped with an error')}[st]||st}
+function codeCall(body){return api('/api/coding',body?{method:'POST',body:JSON.stringify(body)}:{}).then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})})}
+function showCode(){
+  state.view='code';if(state.timer){clearInterval(state.timer);state.timer=null}
+  $('back').classList.remove('hidden');$('new').classList.add('hidden');$('gear').classList.add('hidden');$('model').classList.add('hidden');$('composer').classList.add('hidden');
+  $('title').textContent=L('Code');
+  $('main').innerHTML='<div id="cform" class="code-form"></div><div id="clist" class="list"></div>';
+  var formDone=false;
+  function load(){codeCall(null).then(function(x){
+    if(state.view!=='code')return;
+    if(!x.ok){$('main').innerHTML='<p class="err">'+esc(L(x.j.error||'Coding agents are unavailable'))+'</p>';return}
+    var d=x.j;
+    if(!formDone){formDone=true;
+      if(!(d.agents||[]).length)$('cform').innerHTML='<p class="meta">'+L('No coding agent on this Mac yet. Install Claude Code or Codex on the Mac.')+'</p>';
+      else if(!(d.folders||[]).length)$('cform').innerHTML='<p class="meta">'+L('Add a project folder on your Mac first: Owlbright → Settings → Coding.')+'</p>';
+      else{
+        $('cform').innerHTML='<select id="cagent">'+d.agents.map(function(a){return '<option value="'+esc(a)+'">'+esc(agentName(a))+'</option>'}).join('')+'</select>'+
+          '<select id="cfolder">'+d.folders.map(function(f){return '<option value="'+esc(f)+'">'+esc(shortPath(f))+'</option>'}).join('')+'</select>'+
+          '<div class="row"><textarea id="ctask" rows="2" placeholder="'+esc(L('What should it do?'))+'"></textarea>'+(canMic?'<button class="mic" id="cmic" aria-label="'+esc(L('Speak'))+'">🎙</button>':'')+'<button class="send" id="cstart" aria-label="'+esc(L('Start'))+'">↑</button></div><p class="err" id="cerr"></p>';
+        $('cstart').onclick=function(){var t=$('ctask').value.trim();if(!t)return;var spoken=state.voice;state.voice=false;$('cstart').disabled=true;
+          codeCall({action:'start',agent:$('cagent').value,folder:$('cfolder').value,text:t}).then(function(x){$('cstart').disabled=false;
+            if(!x.ok){$('cerr').textContent=L(x.j.error||'Coding agents are unavailable');return}
+            state.codeVoice=spoken;state.codeSaid='';showCodeSession(x.j.id)})};
+        if($('cmic'))$('cmic').onclick=function(){mic($('cmic'),function(t){$('ctask').value=t;state.voice=true;$('cstart').onclick()})};
+      }
+    }
+    $('clist').innerHTML=(d.sessions||[]).map(function(c){return '<a href="#" data-id="'+esc(c.id)+'">'+esc(c.title)+'<br><small class="'+(c.status==='waiting'?'wait':'')+'">'+esc(agentName(c.agent))+' · '+esc(codeStatus(c.status))+'</small></a>'}).join('');
+    Array.prototype.forEach.call($('clist').querySelectorAll('a[data-id]'),function(a){a.onclick=function(e){e.preventDefault();showCodeSession(a.getAttribute('data-id'))}});
+  }).catch(function(){})}
+  load();state.timer=setInterval(load,3000);
+}
+function showCodeSession(id){
+  state.view='codes';state.codeId=id;state.codeAsk='';if(state.timer){clearInterval(state.timer);state.timer=null}
+  $('back').classList.remove('hidden');$('new').classList.add('hidden');$('gear').classList.add('hidden');$('model').classList.add('hidden');$('composer').classList.add('hidden');
+  $('title').textContent='…';
+  $('main').innerHTML='<p class="meta" id="chead"></p><div id="clog" class="code-log"></div><div id="cask"></div><div id="cbar"></div><p class="err" id="cerr"></p>';
+  var barLive=null;
+  function act(body){body.id=id;codeCall(body).then(function(x){if(!x.ok)$('cerr').textContent=L(x.j.error||'Coding agents are unavailable');else{$('cerr').textContent='';draw(x.j)}})}
+  function draw(c){
+    if(state.view!=='codes'||state.codeId!==id)return;
+    $('title').textContent=c.title;
+    $('chead').innerHTML=esc(agentName(c.agent))+' · '+esc(shortPath(c.folder))+' · <span class="'+(c.status==='waiting'?'wait':'')+'">'+esc(codeStatus(c.status))+'</span>';
+    var atBottom=$('main').scrollHeight-$('main').scrollTop-$('main').clientHeight<60;
+    $('clog').innerHTML=(c.log||[]).slice(-80).map(function(e){
+      var t=esc(e.text);
+      switch(e.kind){case 'user':return '<div class="u">'+t+'</div>';case 'text':return '<div class="t">'+t+'</div>';case 'tool':return '<div class="k">'+t+'</div>';
+        case 'ask':return '<div class="a wait">'+L('Asked')+': '+t+'</div>';case 'answer':return '<div class="a">'+t+'</div>';case 'error':return '<div class="e">'+t+'</div>';
+        case 'done':return '<div class="d">'+L('Finished')+'</div>'+(e.text?'<div class="t">'+t+'</div>':'')}
+      return '';
+    }).join('')+(c.status==='working'?'<div class="status">'+L('Working…')+'</div>':'');
+    var a=c.ask;
+    if(!a){$('cask').innerHTML='';state.codeAsk=''}
+    else if(state.codeAsk!==a.id){
+      state.codeAsk=a.id;
+      var h='<div class="ask"><b>'+esc(a.title)+'</b>'+(a.detail?'<pre>'+esc(a.detail)+'</pre>':'');
+      if(a.kind==='question'){
+        h+=(a.options&&a.options.length?'<div class="btns" style="margin-bottom:8px">'+a.options.map(function(o){return '<button class="btn2" data-d="answer" data-t="'+esc(o)+'">'+esc(o)+'</button>'}).join('')+'</div>':'')+
+          '<div class="row"><textarea id="cans" rows="1" placeholder="'+esc(L('Your answer'))+'"></textarea><button class="send" id="cansb">↑</button></div>';
+      }else{
+        h+='<div class="btns"><button class="btn" style="width:auto" data-d="allow">'+L('Allow')+'</button>'+(a.session?'<button class="btn2" data-d="allow_session">'+L('Allow for this session')+'</button>':'')+'<button class="btn2" data-d="deny">'+L('Decline')+'</button><button class="btn2" data-d="stop">'+L('Stop')+'</button></div>';
+      }
+      $('cask').innerHTML=h+'</div>';
+      Array.prototype.forEach.call($('cask').querySelectorAll('button[data-d]'),function(b){b.onclick=function(){act({action:'answer',askId:a.id,decision:b.getAttribute('data-d'),text:b.getAttribute('data-t')||''})}});
+      if($('cansb'))$('cansb').onclick=function(){var t=$('cans').value.trim();if(t)act({action:'answer',askId:a.id,decision:'answer',text:t})};
+      if(state.codeVoice&&state.codeSaid!==a.id){state.codeSaid=a.id;say(a.title)}
+    }
+    var live=c.status!=='stopped'&&c.status!=='error';
+    if(barLive!==live){barLive=live;
+      $('cbar').innerHTML=live?'<div class="row" style="margin-top:12px"><textarea id="cmsg" rows="1" placeholder="'+esc(L('Add an instruction'))+'"></textarea>'+(canMic?'<button class="mic" id="cmsgm" aria-label="'+esc(L('Speak'))+'">🎙</button>':'')+'<button class="send" id="cmsgb">↑</button></div><div class="btns" style="margin-top:10px"><button class="btn2" id="cstop">'+L('Stop')+'</button><button class="btn2" id="cend">'+L('End')+'</button></div>':'';
+      if(live){
+        $('cmsgb').onclick=function(){var t=$('cmsg').value.trim();if(!t)return;state.codeVoice=state.voice;state.voice=false;$('cmsg').value='';act({action:'send',text:t})};
+        if($('cmsgm'))$('cmsgm').onclick=function(){mic($('cmsgm'),function(t){$('cmsg').value=t;state.voice=true;$('cmsgb').onclick()})};
+        $('cstop').onclick=function(){act({action:'stop'})};$('cend').onclick=function(){act({action:'end'})};
+      }
+    }
+    // A spoken task gets its result read aloud.
+    var last=(c.log||[])[(c.log||[]).length-1];
+    if(state.codeVoice&&c.status==='idle'&&last&&last.kind==='done'&&state.codeSaid!=='done'+last.at){state.codeSaid='done'+last.at;state.codeVoice=false;
+      var said=last.text;if(!said){for(var i=c.log.length-2;i>=0;i--){if(c.log[i].kind==='text'){said=c.log[i].text;break}}}if(said)say(said)}
+    if(atBottom)$('main').scrollTop=$('main').scrollHeight;
+  }
+  function load(){api('/api/coding?id='+encodeURIComponent(id)).then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})}).then(function(x){if(x.ok)draw(x.j);else if(state.view==='codes')$('cerr').textContent=L(x.j.error||'Coding agents are unavailable')}).catch(function(){})}
+  load();state.timer=setInterval(load,1500);
 }
 // ---- This phone: notifications, reading aloud, sign out ----
 function b64ToBytes(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var b=atob(s),a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a}
@@ -294,7 +394,7 @@ function alertLine(msg){var p=document.createElement('p');p.className='err';p.te
 function grow(){var t=$('input');t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px'}
 $('input').addEventListener('input',grow);
 $('sendBtn').onclick=function(){if(state.busy&&state.ctrl){state.ctrl.abort();return}send()};
-$('back').onclick=showList;$('new').onclick=function(){openChat(null)};$('gear').onclick=showSettings;
+$('back').onclick=function(){if(state.view==='codes')showCode();else showList()};$('new').onclick=function(){openChat(null)};$('gear').onclick=showSettings;
 if(canMic){$('micBtn').classList.remove('hidden');$('micBtn').onclick=function(){mic($('micBtn'),function(t){$('input').value=t;grow();state.voice=true;send()})}}
 boot();
 })();

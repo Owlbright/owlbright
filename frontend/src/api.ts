@@ -37,6 +37,7 @@ import type {
   Settings,
   StorageStatus,
   UpdateInfo,
+  CodingSession,
 } from "./types";
 import { mockBackend, mockEvents } from "./mock";
 
@@ -141,6 +142,18 @@ export const api = {
     call<string>("GenerateTitle", endpointId, model, question, answer),
   // folders
   chooseFolder: () => call<string>("ChooseFolder"),
+  codingAgents: () => call<string[] | null>("CodingAgents").then((x) => x ?? []),
+  codingSessions: () => call<CodingSession[] | null>("CodingSessions").then((x) => x ?? []),
+  codingSession: (id: string) => call<CodingSession>("CodingSession", id),
+  startCoding: (agent: string, folder: string, prompt: string) => call<CodingSession>("StartCoding", agent, folder, prompt),
+  codingSend: (id: string, text: string) => call<void>("CodingSend", id, text),
+  codingAnswer: (id: string, askId: string, decision: string, text: string) => call<void>("CodingAnswer", id, askId, decision, text),
+  codingStop: (id: string) => call<void>("CodingStop", id),
+  codingEnd: (id: string) => call<void>("CodingEnd", id),
+  codingRemove: (id: string) => call<void>("CodingRemove", id),
+  addCodingFolder: () => call<string>("AddCodingFolder"),
+  removeCodingFolder: (p: string) => call<void>("RemoveCodingFolder", p),
+  codingToolModels: () => call<string[] | null>("CodingToolModels").then((x) => x ?? []),
   indexProject: (id: string) => call<IndexStatus>("IndexProject", id),
   indexStatus: (id: string) => call<IndexStatus>("IndexStatus", id),
   indexPending: (id: string, model: string, max: number) => call<ChunkText[]>("IndexPending", id, model, max),

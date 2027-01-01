@@ -352,9 +352,10 @@ func TestIdleUnload(t *testing.T) {
 // ---------- local API and MCP server ----------
 
 type fakeBackend struct {
-	st    Settings
-	tools ToolProvider
-	quick []string
+	st      Settings
+	tools   ToolProvider
+	quick   []string
+	ensured []int // EnsureContext minimums asked for
 }
 
 func (f *fakeBackend) Settings() Settings { return f.st }
@@ -365,9 +366,12 @@ func (f *fakeBackend) Resolve(model string) (Endpoint, string, error) {
 	}
 	return ep, "", nil
 }
-func (f *fakeBackend) Prepare(context.Context, Endpoint) (func(), error) { return func() {}, nil }
-func (f *fakeBackend) APITools() ToolProvider                            { return f.tools }
-func (f *fakeBackend) QuickAsk(t string)                                 { f.quick = append(f.quick, t) }
+func (f *fakeBackend) Prepare(context.Context, Endpoint) (func(), error)    { return func() {}, nil }
+func (f *fakeBackend) EnsureContext(_ context.Context, _ Endpoint, _ string, min int) {
+	f.ensured = append(f.ensured, min)
+}
+func (f *fakeBackend) APITools() ToolProvider                               { return f.tools }
+func (f *fakeBackend) QuickAsk(t string)                                    { f.quick = append(f.quick, t) }
 
 func upstreamModel(t *testing.T) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -454,6 +458,14 @@ func TestAPIServer(t *testing.T) {
 	code, body = doReq(t, "POST", base+"/v1/chat/completions", "tok", `{"messages":[{"role":"user","content":"yo"}]}`, nil)
 	if code != 200 || !strings.Contains(body, "plain: yo") {
 		t.Fatalf("plain proxy %d %s", code, body)
+	}
+	if len(b.ensured) != 0 {
+		t.Fatalf("a request without tools asked for more context: %v", b.ensured)
+	}
+	// A coding tool's request (tools listed) gets at least 32K of context.
+	code, _ = doReq(t, "POST", base+"/v1/chat/completions", "tok", `{"model":"ds4/deepseek-v4-flash","tools":[{"type":"function","function":{"name":"read","parameters":{"type":"object"}}}],"messages":[{"role":"user","content":"hi"}]}`, nil)
+	if code != 200 || len(b.ensured) != 1 || b.ensured[0] != apiToolContext {
+		t.Fatalf("tools request: %d, ensured %v", code, b.ensured)
 	}
 	// /app/ask with JSON and with plain text
 	code, body = doReq(t, "POST", base+"/app/ask", "tok", `{"prompt":"what time"}`, nil)

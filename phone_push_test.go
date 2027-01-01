@@ -334,7 +334,9 @@ func TestPhoneTextComplete(t *testing.T) {
 	for _, k := range []string{"That code is wrong or has expired. Get a new one on your Mac: Settings → Phone → Pair a phone.", "Pilot from the phone is off. Turn it on in Owlbright → Settings → Phone.",
 		"Notifications are off on this phone.", "That push service isn't supported.", "The recording is too long.", "The recording was empty.", "Pairing failed", "Pilot is unavailable",
 		"Notifications weren't allowed.", "Couldn't understand that", "Pilot needs your OK", "Tap to see the step and answer.", "Pilot has a question", "Tap to answer.",
-		"Pilot couldn't finish", "Tap to see what happened.", "Pilot finished", "Tap to see the result.", "Notifications work."} {
+		"Pilot couldn't finish", "Tap to see what happened.", "Pilot finished", "Tap to see the result.", "Notifications work.",
+		"Coding agent needs your OK", "Tap to see what it wants to do.", "Coding agent has a question", "Coding agent ran into a problem", "Coding agent finished",
+		"Coding agents are unavailable", "say what the agent should do", "add that folder to your projects on the Mac first (Settings → Coding)", "that session is gone", "that question was already answered", "this session has ended. Start a new one"} {
 		keys[k] = true
 	}
 	if len(keys) < 50 {
