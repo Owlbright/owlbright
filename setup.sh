@@ -86,12 +86,18 @@ CNF
   return $ok
 }
 
-if ! have_cert; then
+# With an Apple Developer ID on this Mac, sign with it: releases use it too,
+# so switching between a local build and a release keeps Pilot's permissions.
+DEVID=$(security find-identity -v -p codesigning 2>/dev/null | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')
+if [ -z "$DEVID" ] && ! have_cert; then
   make_cert || true
 fi
 IDENTITY="-"
 SIGN_ID="-"
-if have_cert; then
+if [ -n "$DEVID" ]; then
+  IDENTITY="$DEVID"
+  SIGN_ID=$(security find-identity -v -p codesigning | grep "\"$DEVID\"" | head -1 | awk '{print $2}')
+elif have_cert; then
   IDENTITY="$CERT_NAME"
   # Sign by fingerprint: the keychain can hold more than one certificate with
   # this name (an old copy without its key), and codesign refuses an

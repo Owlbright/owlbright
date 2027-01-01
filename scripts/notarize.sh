@@ -2,8 +2,9 @@
 # Build, sign with a Developer ID, notarize and staple Owlbright, then pack a
 # zip for download. Needs a paid Apple Developer account.
 #
-#   DEVELOPER_ID   "Developer ID Application: Your Name (TEAMID)"
-#   NOTARY_PROFILE a profile saved once with:
+#   DEVELOPER_ID   "Developer ID Application: Your Name (TEAMID)"; default: the
+#                  first one on this Mac
+#   NOTARY_PROFILE default owlbright-notary, a profile saved once with:
 #                  xcrun notarytool store-credentials owlbright-notary \
 #                    --apple-id you@example.com --team-id TEAMID
 #   TAGS           Go build tags; default "release" (no video, no DuckDuckGo:
@@ -14,8 +15,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-: "${DEVELOPER_ID:?Set DEVELOPER_ID to your Developer ID Application identity}"
-: "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
+# Both default to what's on this Mac: the first Developer ID Application
+# certificate and the owlbright-notary profile.
+DEVELOPER_ID="${DEVELOPER_ID:-$(security find-identity -v -p codesigning | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-owlbright-notary}"
+[ -n "$DEVELOPER_ID" ] || { echo "No Developer ID Application certificate on this Mac. Set DEVELOPER_ID." >&2; exit 1; }
 security find-identity -v -p codesigning | grep -qF "$DEVELOPER_ID" || { echo "No signing identity named: $DEVELOPER_ID" >&2; exit 1; }
 
 ENT=scripts/entitlements.plist

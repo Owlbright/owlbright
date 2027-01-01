@@ -38,11 +38,8 @@ cask "owlbright" do
   ]
 
   caveats <<~EOS
-    Owlbright isn't notarized by Apple yet, so macOS blocks its first launch.
-    To allow it once:
-      1. Open Owlbright. When macOS says it can't verify it, click Done.
-      2. Open System Settings > Privacy & Security.
-      3. Next to "Owlbright was blocked", click Open Anyway and confirm.
-    Updates are signed with the same certificate, so Pilot keeps its permissions.
+    Owlbright is signed and notarized by Apple.
+    If you used a version before 0.3.1, macOS asks for Pilot's permissions
+    once more after this update, because the signature changed.
   EOS
 end
