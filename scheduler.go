@@ -314,7 +314,7 @@ func (a *App) runSchedule(sc Schedule, file string) {
 	}()
 	if sc.Action == "pilot" {
 		// Pilot tasks run on the screen; the result lands in Pilot's history.
-		if err := a.startPilot(sc.Prompt, false, isShowMe(sc.Prompt)); err != nil {
+		if err := a.startPilotFrom(sc.Prompt, "schedule", false, isShowMe(sc.Prompt)); err != nil {
 			status = err.Error()
 		}
 		return

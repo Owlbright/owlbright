@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -296,8 +297,21 @@ func (s *Store) LoadSettings() (Settings, error) {
 	return st, nil
 }
 
+// ownSlices gives st its own copies of the lists normalizeSettings edits in
+// place, so a save never writes into a Settings value another goroutine is
+// reading (the MCP sync and phone saves raced on MCPServers).
+func ownSlices(st Settings) Settings {
+	st.Endpoints = slices.Clone(st.Endpoints)
+	st.Schedules = slices.Clone(st.Schedules)
+	st.TestSuites = slices.Clone(st.TestSuites)
+	st.Pilot.Recipes = slices.Clone(st.Pilot.Recipes)
+	st.MCPServers = slices.Clone(st.MCPServers)
+	st.Prompts = slices.Clone(st.Prompts)
+	return st
+}
+
 func (s *Store) SaveSettings(st Settings) (Settings, error) {
-	st = normalizeSettings(st)
+	st = normalizeSettings(ownSlices(st))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	disk := s.stripKeys(st)

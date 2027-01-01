@@ -9,6 +9,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +19,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -31,11 +34,17 @@ type PhoneStatus struct {
 	Devices  []PairedDevice `json:"devices"`
 	PairCode string         `json:"pairCode,omitempty"`
 	PairEnds int64          `json:"pairEnds,omitempty"`
+	HTTPS    bool           `json:"https,omitempty"`      // served with a Tailscale certificate
+	HTTPSErr string         `json:"httpsError,omitempty"` // why HTTPS is off although asked for
 }
+
+//go:embed phoneweb/sw.js phoneweb/manifest.webmanifest phoneweb/icon-180.png phoneweb/icon-512.png
+var phoneWeb embed.FS
 
 type phoneServer struct {
 	mu       sync.Mutex
 	srv      *http.Server
+	ln       net.Listener
 	ip       string
 	dnsName  string
 	port     int
@@ -44,6 +53,12 @@ type phoneServer struct {
 	codeEnds time.Time
 	tries    int
 	lastSeen map[string]time.Time
+	// HTTPS with a Tailscale certificate.
+	wantTLS  bool
+	tls      bool
+	cert     *tls.Certificate
+	httpsErr string
+	stop     chan struct{}
 }
 
 // tailscaleAddrs finds this Mac's Tailscale IPv4 address (100.64.0.0/10).
@@ -68,12 +83,47 @@ var tailscaleAddrs = func() []string {
 	return out
 }
 
-// tailscaleName asks the Tailscale CLI for this Mac's MagicDNS name.
-var tailscaleName = func() string {
+func tailscaleBin() string {
 	bin := firstExisting("/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale")
 	if p, err := exec.LookPath("tailscale"); err == nil {
 		bin = p
 	}
+	return bin
+}
+
+// tailscaleCert gets this Mac's certificate for its MagicDNS name from
+// Tailscale, into memory only (no key file on disk). It needs HTTPS
+// certificates turned on for the tailnet. Tests replace it.
+var tailscaleCert = func(name string) (*tls.Certificate, error) {
+	bin := tailscaleBin()
+	if bin == "" {
+		return nil, errors.New("the Tailscale command wasn't found")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	var out, errb strings.Builder
+	cmd := exec.CommandContext(ctx, bin, "cert", "--cert-file", "-", "--key-file", "-", name)
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("%s", lastLine(errb.String(), err))
+	}
+	// The output holds the key and the certificate chain; each parser
+	// skips the other's blocks.
+	c, err := tls.X509KeyPair([]byte(out.String()), []byte(out.String()))
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// httpsHelp explains a failed certificate request.
+func httpsHelp(err error) string {
+	return "HTTPS isn't available, so the phone page uses plain HTTP inside Tailscale (notifications and the microphone need HTTPS). In the Tailscale admin console, open DNS, turn on MagicDNS and HTTPS Certificates, then turn HTTPS off and on here. Tailscale said: " + err.Error()
+}
+
+// tailscaleName asks the Tailscale CLI for this Mac's MagicDNS name.
+var tailscaleName = func() string {
+	bin := tailscaleBin()
 	if bin == "" {
 		return ""
 	}
@@ -103,17 +153,42 @@ func hashToken(t string) string {
 func (a *App) applyPhone(cfg PhoneConfig) {
 	p := &a.phone
 	p.mu.Lock()
+	if p.srv != nil && cfg.Enabled && cfg.Port == p.port && cfg.HTTPS == p.wantTLS {
+		p.mu.Unlock()
+		return
+	}
+	p.mu.Unlock()
+	// Look up the name and certificate before taking the lock: both call
+	// Tailscale, and getting a certificate can take a while.
+	var name string
+	var cert *tls.Certificate
+	var certErr error
+	if cfg.Enabled {
+		name = tailscaleName()
+		if cfg.HTTPS {
+			if name == "" {
+				certErr = errors.New("this Mac has no MagicDNS name")
+			} else {
+				cert, certErr = tailscaleCert(name)
+			}
+		}
+	}
+	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.srv != nil {
-		if cfg.Enabled && cfg.Port == p.port {
-			return
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = p.srv.Shutdown(ctx)
 		cancel()
-		p.srv = nil
+		// Shutdown misses a listener Serve hasn't picked up yet, which then
+		// keeps the port busy for a moment; close it here too.
+		_ = p.ln.Close()
+		p.srv, p.ln = nil, nil
 	}
-	p.err = ""
+	if p.stop != nil {
+		close(p.stop)
+		p.stop = nil
+	}
+	p.err, p.httpsErr, p.tls, p.cert, p.wantTLS = "", "", false, nil, cfg.HTTPS
 	if !cfg.Enabled {
 		return
 	}
@@ -128,12 +203,49 @@ func (a *App) applyPhone(cfg PhoneConfig) {
 		return
 	}
 	p.ip, p.port = addrs[0], cfg.Port
-	p.dnsName = tailscaleName()
+	p.dnsName = name
 	if p.lastSeen == nil {
 		p.lastSeen = map[string]time.Time{}
 	}
-	p.srv = &http.Server{Handler: a.phoneHandler(), ReadHeaderTimeout: 10 * time.Second}
+	if cfg.HTTPS {
+		if certErr != nil {
+			p.httpsErr = httpsHelp(certErr)
+		} else {
+			p.tls, p.cert = true, cert
+			ln = tls.NewListener(ln, &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				return p.cert, nil
+			}})
+			p.stop = make(chan struct{})
+			go a.renewPhoneCert(name, p.stop)
+		}
+	}
+	p.srv, p.ln = &http.Server{Handler: a.phoneHandler(), ReadHeaderTimeout: 10 * time.Second}, ln
 	go func(s *http.Server) { _ = s.Serve(ln) }(p.srv)
+}
+
+// renewPhoneCert asks Tailscale for the certificate again twice a day;
+// Tailscale hands back the same one until it's due for renewal.
+func (a *App) renewPhoneCert(name string, stop chan struct{}) {
+	t := time.NewTicker(12 * time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			c, err := tailscaleCert(name)
+			if err != nil {
+				continue // keep the current one; it's valid for weeks
+			}
+			a.phone.mu.Lock()
+			if a.phone.stop == stop {
+				a.phone.cert = c
+			}
+			a.phone.mu.Unlock()
+		}
+	}
 }
 
 func (a *App) PhoneStatus() PhoneStatus {
@@ -141,11 +253,16 @@ func (a *App) PhoneStatus() PhoneStatus {
 	p := &a.phone
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	ps := PhoneStatus{Running: p.srv != nil, Error: p.err, Devices: st.Phone.Devices}
+	ps := PhoneStatus{Running: p.srv != nil, Error: p.err, Devices: st.Phone.Devices, HTTPS: p.tls, HTTPSErr: p.httpsErr}
 	if p.srv != nil {
-		ps.URL = fmt.Sprintf("http://%s:%d", p.ip, p.port)
-		if p.dnsName != "" {
-			ps.NameURL = fmt.Sprintf("http://%s:%d", p.dnsName, p.port)
+		if p.tls {
+			// The certificate only covers the name.
+			ps.URL = fmt.Sprintf("https://%s:%d", p.dnsName, p.port)
+		} else {
+			ps.URL = fmt.Sprintf("http://%s:%d", p.ip, p.port)
+			if p.dnsName != "" {
+				ps.NameURL = fmt.Sprintf("http://%s:%d", p.dnsName, p.port)
+			}
 		}
 	}
 	if p.code != "" && time.Now().Before(p.codeEnds) {
@@ -188,10 +305,22 @@ func (a *App) phoneHandler() http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; worker-src 'self'; manifest-src 'self'")
+		w.Header().Set("Permissions-Policy", "microphone=(self)")
 		w.Header().Set("X-Frame-Options", "DENY")
 		_, _ = io.WriteString(w, mobileHTML)
 	})
+	for path, typ := range map[string]string{"/sw.js": "text/javascript", "/manifest.webmanifest": "application/manifest+json", "/icon-180.png": "image/png", "/icon-512.png": "image/png"} {
+		data, _ := phoneWeb.ReadFile("phoneweb" + path)
+		typ := typ
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", typ)
+			_, _ = w.Write(data)
+		})
+	}
+	mux.HandleFunc("/api/push/key", a.phoneAuth(a.phonePushKey))
+	mux.HandleFunc("/api/push", a.phoneAuth(a.phonePushSubscribe))
+	mux.HandleFunc("/api/transcribe", a.phoneAuth(a.phoneTranscribe))
 	mux.HandleFunc("/api/pair", a.phonePair)
 	mux.HandleFunc("/api/state", a.phoneAuth(a.phoneState))
 	mux.HandleFunc("/api/chats", a.phoneAuth(a.phoneChats))
@@ -207,7 +336,10 @@ func (a *App) phoneHandler() http.Handler {
 func (a *App) phoneGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.phone.mu.Lock()
-		ip, name, port := a.phone.ip, a.phone.dnsName, a.phone.port
+		ip, name, port, scheme := a.phone.ip, a.phone.dnsName, a.phone.port, "http"
+		if a.phone.tls {
+			scheme = "https"
+		}
 		a.phone.mu.Unlock()
 		host := r.Host
 		if h, _, err := net.SplitHostPort(r.Host); err == nil {
@@ -217,7 +349,7 @@ func (a *App) phoneGuard(next http.Handler) http.Handler {
 			http.Error(w, "wrong address", http.StatusForbidden)
 			return
 		}
-		if o := r.Header.Get("Origin"); o != "" && o != fmt.Sprintf("http://%s:%d", ip, port) && (name == "" || !strings.EqualFold(o, fmt.Sprintf("http://%s:%d", name, port))) {
+		if o := r.Header.Get("Origin"); o != "" && o != fmt.Sprintf("%s://%s:%d", scheme, ip, port) && (name == "" || !strings.EqualFold(o, fmt.Sprintf("%s://%s:%d", scheme, name, port))) {
 			http.Error(w, "origin not allowed", http.StatusForbidden)
 			return
 		}
@@ -272,7 +404,7 @@ func (a *App) phonePair(w http.ResponseWriter, r *http.Request) {
 		phoneJSON(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "owlbright_device", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 3600})
+	http.SetCookie(w, &http.Cookie{Name: "owlbright_device", Value: token, Path: "/", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: 400 * 24 * 3600})
 	phoneJSON(w, 200, map[string]any{"ok": true, "name": dev.Name})
 }
 
@@ -574,7 +706,7 @@ func (a *App) phonePilot(w http.ResponseWriter, r *http.Request, _ PairedDevice)
 				phoneJSON(w, 400, map[string]string{"error": "say what Pilot should do"})
 				return
 			}
-			if err := a.startPilot(strings.TrimSpace(in.Text), false, false); err != nil {
+			if err := a.startPilotFrom(strings.TrimSpace(in.Text), "phone", false, false); err != nil {
 				phoneJSON(w, 409, map[string]string{"error": err.Error()})
 				return
 			}
@@ -593,4 +725,51 @@ func (a *App) phonePilot(w http.ResponseWriter, r *http.Request, _ PairedDevice)
 		tail = tail[len(tail)-30:]
 	}
 	phoneJSON(w, 200, map[string]any{"running": ps.Running, "task": ps.Task, "waiting": ps.Waiting, "prompt": ps.Prompt, "app": ps.AskApp, "log": tail})
+}
+
+// phoneTranscribe turns a recording from the phone (16 kHz mono WAV, made by
+// the page) into text with the Mac's whisper. The audio never leaves the Mac.
+func (a *App) phoneTranscribe(w http.ResponseWriter, r *http.Request, _ PairedDevice) {
+	if r.Method != http.MethodPost {
+		phoneJSON(w, 405, map[string]string{"error": "use POST"})
+		return
+	}
+	// 10 MB is about 5 minutes of 16 kHz speech.
+	data, err := io.ReadAll(io.LimitReader(r.Body, 10<<20+1))
+	if err != nil || len(data) > 10<<20 {
+		phoneJSON(w, 413, map[string]string{"error": "The recording is too long."})
+		return
+	}
+	if len(data) < 44 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WAVE" {
+		phoneJSON(w, 400, map[string]string{"error": "The recording was empty."})
+		return
+	}
+	f, err := os.CreateTemp("", "owlbright-phone-*.wav")
+	if err != nil {
+		phoneJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	f.Close()
+	if err != nil {
+		phoneJSON(w, 500, map[string]string{"error": err.Error()})
+		return
+	}
+	text, err := a.phoneTranscribeFile(f.Name())
+	if err != nil {
+		phoneJSON(w, 422, map[string]string{"error": err.Error()})
+		return
+	}
+	phoneJSON(w, 200, map[string]string{"text": text})
+}
+
+// phoneTranscribeFile is transcribeFile; tests replace it.
+var phoneTranscribeHook func(string) (string, error)
+
+func (a *App) phoneTranscribeFile(path string) (string, error) {
+	if phoneTranscribeHook != nil {
+		return phoneTranscribeHook(path)
+	}
+	return a.transcribeFile(path)
 }

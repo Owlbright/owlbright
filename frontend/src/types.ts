@@ -64,6 +64,7 @@ export interface PairedDevice {
   tokenHash: string;
   createdAt: number;
   lastSeen: number;
+  push?: { endpoint: string; p256dh: string; auth: string };
 }
 
 export interface PhoneConfig {
@@ -71,6 +72,7 @@ export interface PhoneConfig {
   allowPilot?: boolean;
   port: number;
   devices: PairedDevice[];
+  https?: boolean;
 }
 
 export interface Schedule {
@@ -292,6 +294,8 @@ export interface PhoneStatus {
   devices: PairedDevice[];
   pairCode?: string;
   pairEnds?: number;
+  https?: boolean;
+  httpsError?: string;
 }
 
 export interface ServerConfig {

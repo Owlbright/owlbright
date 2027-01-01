@@ -181,7 +181,7 @@ func (a *App) Transcribe(wavBase64 string) (string, error) {
 	if err != nil || len(data) < 44 {
 		return "", errors.New("the recording was empty")
 	}
-	f, err := os.CreateTemp("", "ds4-voice-*.wav")
+	f, err := os.CreateTemp("", "owlbright-voice-*.wav")
 	if err != nil {
 		return "", err
 	}
@@ -203,7 +203,7 @@ func (a *App) transcribeFile(wav string) (string, error) {
 	if fi, err := os.Stat(wav); err != nil || fi.Size() < 1000 {
 		return "", errors.New("the recording was empty")
 	}
-	dir, err := os.MkdirTemp("", "ds4-voice-")
+	dir, err := os.MkdirTemp("", "owlbright-voice-")
 	if err != nil {
 		return "", err
 	}

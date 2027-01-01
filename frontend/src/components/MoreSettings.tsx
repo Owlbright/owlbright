@@ -153,11 +153,14 @@ export function PhoneSettings({ s, setS, onApply }: SP & { onApply: () => Promis
     return () => clearInterval(t);
   }, []);
   const url = ps?.nameUrl || ps?.url || "";
-  useEffect(() => {
-    if (url) QRCode.toDataURL(url, { margin: 1, width: 180 }).then(setQr).catch(() => setQr(""));
-  }, [url]);
   const paired = ps?.devices ?? s.phone.devices;
   const secs = ps?.pairEnds ? Math.max(0, Math.round((ps.pairEnds - now) / 1000)) : 0;
+  // While a code is showing, the QR code carries it too (in the part of the
+  // address after #, which the browser never sends), so scanning pairs.
+  const qrText = url && ps?.pairCode && secs > 0 ? url + "/#pair=" + ps.pairCode : url;
+  useEffect(() => {
+    if (qrText) QRCode.toDataURL(qrText, { margin: 1, width: 180 }).then(setQr).catch(() => setQr(""));
+  }, [qrText]);
   return (
     <>
       <p className="muted small">{tx("Use the models on this Mac from your iPhone, at home or away, through Tailscale. The app only listens on your private Tailscale address; nothing is opened to the internet. Install Tailscale on the Mac and the phone and sign in to the same account.")}</p>
@@ -165,12 +168,16 @@ export function PhoneSettings({ s, setS, onApply }: SP & { onApply: () => Promis
         <input type="checkbox" checked={s.phone.enabled} onChange={(e) => setS({ ...s, phone: { ...s.phone, enabled: e.target.checked } })} />{" "}{tx("Allow phone access")}</label>
       <label className="check">
         <input type="checkbox" checked={!!s.phone.allowPilot} onChange={(e) => setS({ ...s, phone: { ...s.phone, allowPilot: e.target.checked } })} />{" "}{tx("Let paired phones give Pilot tasks and answer its questions")}</label>
+      <label className="check">
+        <input type="checkbox" checked={!!s.phone.https} onChange={(e) => setS({ ...s, phone: { ...s.phone, https: e.target.checked } })} />{" "}{tx("Use HTTPS (for notifications and the microphone)")}</label>
+      <p className="muted small">{tx("Uses a certificate from Tailscale. Turn on MagicDNS and HTTPS Certificates in the Tailscale admin console first (DNS page). Tailscale certificates are public: your Mac's Tailscale name (like my-mac.tail1234.ts.net) appears in public certificate logs. Nothing else is shared, and the page still only answers inside your Tailscale network.")}</p>
       <label style={{ width: 160 }}>{tx("Port")}<input type="number" value={s.phone.port} onChange={(e) => setS({ ...s, phone: { ...s.phone, port: Number(e.target.value) } })} />
       </label>
-      {(s.phone.enabled !== !!ps?.running || (ps?.running && ps.url && !ps.url.endsWith(":" + s.phone.port))) && (
+      {(s.phone.enabled !== !!ps?.running || (ps?.running && ps.url && !ps.url.endsWith(":" + s.phone.port)) || (ps?.running && !!s.phone.https !== (!!ps.https || !!ps.httpsError))) && (
         <button className="primary small-btn" onClick={() => void onApply().then(load)}>{tx("Apply")}</button>
       )}
       {ps?.error && <div className="error small">{ps.error}</div>}
+      {ps?.httpsError && <div className="error small">{ps.httpsError}</div>}
       {ps?.running && (
         <div className="ep-card phone-card">
           <div className="row">
@@ -179,7 +186,12 @@ export function PhoneSettings({ s, setS, onApply }: SP & { onApply: () => Promis
               <div className="field-label">{tx("On your phone, open")}</div>
               <div className="mono">{url}</div>
               {ps.nameUrl && <div className="muted small mono">{tx("or {url}", { url: ps.url })}</div>}
-              <p className="muted small">{tx("Scan the code with the iPhone camera. Then use Share → Add to Home Screen to get an app icon.")}</p>
+              <p className="muted small">{ps.pairCode && secs > 0
+                ? tx("Scan the code with the phone's camera: it opens Owlbright and pairs the phone. Then use Share → Add to Home Screen to get an app icon.")
+                : tx("Scan the code with the iPhone camera. Then use Share → Add to Home Screen to get an app icon.")}</p>
+              {ps.https
+                ? <p className="muted small">{tx("On the phone, tap ⚙︎ to turn on notifications. On iPhone, open Owlbright from the Home Screen icon first.")}</p>
+                : <p className="muted small">{tx("Notifications and the microphone on the phone need HTTPS.")}</p>}
               {ps.pairCode && secs > 0 ? (
                 <div className="pair-code">
                   <span className="mono">{ps.pairCode}</span>

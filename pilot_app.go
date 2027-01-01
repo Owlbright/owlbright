@@ -382,6 +382,7 @@ type pilotManager struct {
 	lastEnd    time.Time
 	heardAt    time.Time // last speech, for turning the mic off when idle
 	voiceTask  bool      // the running task was spoken, so the result is read aloud
+	source     string    // who gave the running task: "phone", "schedule" or ""
 	testRun    bool      // the running task is from the test set
 	askApp     string    // app named in the next approval
 	askingApp  string    // app named in the approval on screen
@@ -890,6 +891,13 @@ func (a *App) PilotShowMe(task string) error {
 func (a *App) PilotSay(text string) { a.pilotInput(text, false) }
 
 func (a *App) startPilot(task string, fromWindow, show bool) error {
+	return a.startPilotFrom(task, "", fromWindow, show)
+}
+
+// startPilotFrom is startPilot for a task from the phone or a schedule
+// (source "phone" or "schedule"), whose questions and result also go to the
+// phone as notifications.
+func (a *App) startPilotFrom(task, source string, fromWindow, show bool) error {
 	cfg := a.GetSettings().Pilot
 	if !cfg.Enabled {
 		return errors.New("Pilot is off. Turn it on in the Pilot panel")
@@ -904,6 +912,7 @@ func (a *App) startPilot(task string, fromWindow, show bool) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.running, m.task, m.cancel, m.err = true, task, cancel, ""
 	m.voiceTask = !fromWindow && time.Since(m.heardAt) < 15*time.Second
+	m.source = source
 	m.answers = make(chan string, 1)
 	m.log = nil
 	m.inbox = nil
@@ -962,6 +971,7 @@ func (a *App) pilotWait(ctx context.Context, kind, prompt string) (string, error
 	m.mu.Lock()
 	m.waiting, m.prompt = kind, prompt
 	ch, h, app := m.answers, m.helper, m.askApp
+	notify := pilotNotifies(m.source)
 	rect, label := m.askRect, m.askLabel
 	m.askApp, m.askingApp, m.askRect, m.askLabel = "", app, nil, ""
 	// Drop a stale answer.
@@ -980,6 +990,15 @@ func (a *App) pilotWait(ctx context.Context, kind, prompt string) (string, error
 		}
 	}
 	a.pilotChanged()
+	if notify {
+		// Generic text: the question itself could be private and would show
+		// on a locked phone.
+		if kind == "approve" {
+			a.phoneNotify("Pilot needs your OK", "Tap to see the step and answer.", "pilot-ask")
+		} else {
+			a.phoneNotify("Pilot has a question", "Tap to answer.", "pilot-ask")
+		}
+	}
 	defer func() {
 		m.mu.Lock()
 		m.waiting, m.prompt, m.askingApp = "", "", ""
@@ -1217,8 +1236,15 @@ func (a *App) runPilot(ctx context.Context, cfg PilotConfig, task, earlier strin
 	}
 	m.mu.Lock()
 	log := append([]PilotEvent{}, m.log...)
-	voiceTask := m.voiceTask
+	voiceTask, source := m.voiceTask, m.source
 	m.mu.Unlock()
+	if pilotNotifies(source) && !errors.Is(err, errPilotStopped) && ctx.Err() == nil {
+		if err != nil {
+			a.phoneNotify("Pilot couldn't finish", "Tap to see what happened.", "pilot-done")
+		} else {
+			a.phoneNotify("Pilot finished", "Tap to see the result.", "pilot-done")
+		}
+	}
 	rec := pilotRunFrom(task, model, started.UnixMilli(), log)
 	a.pilotFinishRecord(&rec, agent, cfg.Mode)
 	if rec.Ms == 0 {

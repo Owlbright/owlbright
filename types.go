@@ -49,6 +49,8 @@ type PairedDevice struct {
 	TokenHash string `json:"tokenHash"`
 	CreatedAt int64  `json:"createdAt"`
 	LastSeen  int64  `json:"lastSeen"`
+	// Push is set when the phone turned on notifications.
+	Push *PushSub `json:"push,omitempty"`
 }
 
 // PhoneConfig controls access from phones over Tailscale.
@@ -59,6 +61,11 @@ type PhoneConfig struct {
 	AllowPilot bool           `json:"allowPilot"`
 	Port       int            `json:"port"`
 	Devices    []PairedDevice `json:"devices"`
+	// HTTPS serves the phone page with a Tailscale certificate, which the
+	// phone needs for notifications and the microphone. Off by default:
+	// Tailscale certificates put the Mac's Tailscale name in public
+	// certificate logs.
+	HTTPS bool `json:"https,omitempty"`
 }
 
 // Schedule runs a prompt at a time of day, on an interval, or when files

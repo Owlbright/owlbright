@@ -12,6 +12,9 @@ const mobileHTML = `<!doctype html>
 <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#17181c" media="(prefers-color-scheme: dark)">
 <title>Owlbright</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/icon-180.png">
 <style>
 :root{--bg:#f6f7f9;--card:#fff;--text:#1d1b26;--muted:#5f6270;--border:#dcdfe5;--accent:#5a4ba6;--user:#eceaf5;--danger:#b3261e;--code:#f1f2f5}
 @media (prefers-color-scheme:dark){:root{--bg:#17181c;--card:#24252c;--text:#ecebf2;--muted:#9da0ab;--border:#363842;--accent:#6d5dcc;--user:#2a2838;--code:#1d1e23}}
@@ -50,6 +53,15 @@ select{border:1px solid var(--border);background:var(--card);border-radius:8px;p
 .ask b{display:block;margin-bottom:10px}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
 .btn2{border:1px solid var(--border);background:var(--card);border-radius:10px;padding:10px 14px}
+.mic{border:1px solid var(--border);background:var(--card);color:var(--text);border-radius:50%;width:38px;height:38px;font-size:17px;flex:none}
+.mic.rec{background:var(--danger);border-color:var(--danger);color:#fff}
+.mic.busy{opacity:.5}
+.set{max-width:480px;margin:0 auto}
+.set section{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px;margin:12px 0}
+.set h3{margin:0 0 6px;font-size:16px}
+.set p{margin:6px 0;color:var(--muted);font-size:14px}
+.set .btns{margin-top:10px}
+.set label{display:flex;gap:10px;align-items:center}
 </style>
 </head>
 <body>
@@ -59,11 +71,13 @@ select{border:1px solid var(--border);background:var(--card);border-radius:8px;p
     <h1 id="title">Owlbright</h1>
     <select id="model" class="hidden" aria-label="Model"></select>
     <button class="icon hidden" id="new" aria-label="New chat">＋</button>
+    <button class="icon hidden" id="gear" aria-label="This phone">⚙︎</button>
   </header>
   <main id="main"></main>
   <footer id="composer" class="hidden">
     <div class="row">
       <textarea id="input" rows="1" placeholder="Message"></textarea>
+      <button class="mic hidden" id="micBtn" aria-label="Speak">🎙</button>
       <button class="send" id="sendBtn" aria-label="Send">↑</button>
     </div>
   </footer>
@@ -71,7 +85,17 @@ select{border:1px solid var(--border);background:var(--card);border-radius:8px;p
 <script>
 (function(){
 var $=function(id){return document.getElementById(id)};
-var state={view:'list',chat:null,endpoints:[],busy:false,ctrl:null,pilot:false,timer:null};
+var state={view:'list',chat:null,endpoints:[],busy:false,ctrl:null,pilot:false,timer:null,voice:false,pilotVoice:false,spokeAt:0,asked:''};
+// Pairing link from the QR code on the Mac (#pair=123456) and the Pilot
+// link from a notification (#pilot). The code is never sent in a URL to the
+// server: it stays in the fragment and is posted.
+var hash=location.hash||'',qrCode='',openPilot=false;
+var hm=hash.match(/pair=(\d{6})/);if(hm)qrCode=hm[1];
+if(hash.indexOf('pilot')>=0)openPilot=true;
+if(hash)history.replaceState(null,'',location.pathname);
+var canMic=!!(window.isSecureContext&&navigator.mediaDevices&&navigator.mediaDevices.getUserMedia);
+if('serviceWorker' in navigator&&window.isSecureContext){navigator.serviceWorker.register('/sw.js').catch(function(){})}
+function phoneName(){var u=navigator.userAgent;return /iPad/.test(u)?'iPad':/iPhone/.test(u)?'iPhone':/Android/.test(u)?'Android phone':'Phone'}
 function api(path,opts){opts=opts||{};opts.headers=Object.assign({'X-Owlbright':'1','Content-Type':'application/json'},opts.headers||{});opts.credentials='same-origin';return fetch(path,opts)}
 function esc(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function md(src){
@@ -88,13 +112,14 @@ function showPair(){
   $('title').textContent='Owlbright';
   $('main').innerHTML='<div class="center"><h2>Pair this phone</h2><p class="meta">On your Mac, open Owlbright → Settings → Phone and click “Pair a phone”. Type the code shown there.</p>'+
    '<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">'+
-   '<input id="dname" class="name" placeholder="Name for this phone" value="iPhone">'+
+   '<input id="dname" class="name" placeholder="Name for this phone" value="'+esc(phoneName())+'">'+
    '<button class="btn" id="pairBtn">Pair</button><p class="err" id="pairErr"></p></div>';
   $('pairBtn').onclick=function(){
     api('/api/pair',{method:'POST',body:JSON.stringify({code:$('code').value,name:$('dname').value})}).then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})}).then(function(x){
       if(x.ok)boot();else $('pairErr').textContent=x.j.error||'Pairing failed';
     });
   };
+  if(qrCode){$('code').value=qrCode;qrCode='';$('pairBtn').onclick()}
 }
 function boot(){
   api('/api/state').then(function(r){
@@ -105,12 +130,12 @@ function boot(){
     state.endpoints=s.endpoints;state.pilot=!!s.pilot;
     var sel=$('model');sel.innerHTML='';
     s.endpoints.forEach(function(e){var o=document.createElement('option');o.value=e.ID;o.textContent=e.Name;if(e.ID===s.activeEndpoint)o.selected=true;sel.appendChild(o)});
-    showList();
+    if(openPilot&&state.pilot){openPilot=false;showPilot()}else showList();
   }).catch(function(){$('main').innerHTML='<p class="err">Can\'t reach your Mac. Is Owlbright open and Tailscale connected?</p>'});
 }
 function showList(){
   state.view='list';state.chat=null;if(state.timer){clearInterval(state.timer);state.timer=null}
-  $('back').classList.add('hidden');$('new').classList.remove('hidden');$('model').classList.add('hidden');$('composer').classList.add('hidden');
+  $('back').classList.add('hidden');$('new').classList.remove('hidden');$('gear').classList.remove('hidden');$('model').classList.add('hidden');$('composer').classList.add('hidden');
   $('title').textContent='Chats';
   api('/api/chats').then(function(r){return r.json()}).then(function(list){
     var h='<div class="list">'+(state.pilot?'<a href="#" id="pilotTop"><b>Pilot</b><br><small>Give your Mac a task</small></a>':'')+'<a href="#" id="newTop"><b>New chat</b></a>';
@@ -130,13 +155,14 @@ function render(msgs){
 }
 function openChat(id){
   state.view='chat';state.chat=id?{id:id,messages:[]}:{id:null,messages:[]};
-  $('back').classList.remove('hidden');$('new').classList.add('hidden');$('model').classList.remove('hidden');$('composer').classList.remove('hidden');
+  $('back').classList.remove('hidden');$('new').classList.add('hidden');$('gear').classList.add('hidden');$('model').classList.remove('hidden');$('composer').classList.remove('hidden');
   $('title').textContent=id?'…':'New chat';
   if(!id){render([]);$('input').focus();return}
   api('/api/chat?id='+encodeURIComponent(id)).then(function(r){return r.json()}).then(function(c){state.chat.messages=c.messages||[];$('title').textContent=c.title;render(state.chat.messages)});
 }
 function send(){
   var text=$('input').value.trim();if(!text||state.busy)return;
+  var spoken=state.voice;state.voice=false;
   $('input').value='';grow();
   var msgs=state.chat.messages;msgs.push({role:'user',content:text});var reply={role:'assistant',content:''};msgs.push(reply);
   render(msgs);state.busy=true;$('sendBtn').textContent='■';
@@ -154,14 +180,15 @@ function send(){
         else if(ev.type==='done'){if(ev.error)reply.error=ev.error}}
       return pump()})}
     return pump();
-  }).catch(function(e){if(e.name!=='AbortError')reply.error=e.message}).then(function(){state.busy=false;state.ctrl=null;$('sendBtn').textContent='↑';render(msgs)});
+  }).catch(function(e){if(e.name!=='AbortError')reply.error=e.message}).then(function(){state.busy=false;state.ctrl=null;$('sendBtn').textContent='↑';render(msgs);if(spoken&&reply.content)say(reply.content)});
 }
 function showPilot(){
   state.view='pilot';
-  $('back').classList.remove('hidden');$('new').classList.add('hidden');$('model').classList.add('hidden');$('composer').classList.add('hidden');
+  $('back').classList.remove('hidden');$('new').classList.add('hidden');$('gear').classList.add('hidden');$('model').classList.add('hidden');$('composer').classList.add('hidden');
   $('title').textContent='Pilot';
-  $('main').innerHTML='<div class="row"><textarea id="ptask" rows="2" placeholder="What should your Mac do?"></textarea><button class="send" id="prun" aria-label="Run">↑</button></div><div id="pstate"></div>';
-  $('prun').onclick=function(){var t=$('ptask').value.trim();if(!t)return;pilotCall({action:'run',text:t});$('ptask').value=''};
+  $('main').innerHTML='<div class="row"><textarea id="ptask" rows="2" placeholder="What should your Mac do?"></textarea>'+(canMic?'<button class="mic" id="pmic" aria-label="Speak">🎙</button>':'')+'<button class="send" id="prun" aria-label="Run">↑</button></div><div id="pstate"></div>';
+  $('prun').onclick=function(){var t=$('ptask').value.trim();if(!t)return;state.pilotVoice=state.voice;state.voice=false;state.spokeAt=Date.now();pilotCall({action:'run',text:t});$('ptask').value=''};
+  if($('pmic'))$('pmic').onclick=function(){mic($('pmic'),function(t){$('ptask').value=t;state.voice=true;$('prun').onclick()})};
   pilotCall(null);state.timer=setInterval(function(){pilotCall(null)},1500);
 }
 function pilotCall(body){
@@ -171,19 +198,101 @@ function pilotCall(body){
     var s=x.j,h='';
     if(s.running)h+='<p><b>Working:</b> '+esc(s.task)+'</p><div class="btns"><button class="btn2" data-a="stop">Stop</button></div>';
     if(s.waiting==='approve')h+='<div class="ask"><b>'+esc(s.prompt)+'</b><div class="btns"><button class="btn" style="width:auto" data-a="answer" data-t="allow">Allow</button>'+(s.app?'<button class="btn2" data-a="answer" data-t="allow_app">Allow in '+esc(s.app)+'</button>':'')+'<button class="btn2" data-a="answer" data-t="skip">Skip</button><button class="btn2" data-a="answer" data-t="stop">Stop</button></div></div>';
-    if(s.waiting==='question')h+='<div class="ask"><b>'+esc(s.prompt)+'</b><div class="row"><textarea id="pans" rows="1" placeholder="Your answer"></textarea><button class="send" id="pansb">↑</button></div></div>';
+    if(s.waiting==='question')h+='<div class="ask"><b>'+esc(s.prompt)+'</b><div class="row"><textarea id="pans" rows="1" placeholder="Your answer"></textarea>'+(canMic?'<button class="mic" id="pansm" aria-label="Speak">🎙</button>':'')+'<button class="send" id="pansb">↑</button></div></div>';
+    // A spoken task gets its questions and its result read aloud.
+    if(state.pilotVoice){
+      if(s.waiting&&s.prompt&&state.asked!==s.prompt){state.asked=s.prompt;say(s.prompt)}
+      var fin=(s.log||[]).filter(function(e){return (e.kind==='done'||e.kind==='error')&&e.time>=state.spokeAt});
+      if(fin.length&&!s.running){state.pilotVoice=false;say(fin[fin.length-1].text)}
+    }
     h+='<div class="pilot-log">'+(s.log||[]).slice().reverse().map(function(e){return '<div>'+esc(e.text)+'</div>'}).join('')+'</div>';
     var keep=document.activeElement&&document.activeElement.id==='pans'?$('pans').value:null;
     el.innerHTML=h;
     if(keep!==null&&$('pans')){$('pans').value=keep;$('pans').focus()}
     Array.prototype.forEach.call(el.querySelectorAll('button[data-a]'),function(b){b.onclick=function(){pilotCall({action:b.getAttribute('data-a'),text:b.getAttribute('data-t')||''})}});
     if($('pansb'))$('pansb').onclick=function(){var t=$('pans').value.trim();if(t)pilotCall({action:'answer',text:t})};
+    // A spoken answer goes in the box; you check it and send it.
+    if($('pansm'))$('pansm').onclick=function(){var b=$('pansm');mic(b,function(t){if($('pans')){$('pans').value=t;$('pans').focus()}})};
   }).catch(function(){});
 }
+// ---- This phone: notifications, reading aloud, sign out ----
+function b64ToBytes(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var b=atob(s),a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a}
+function speakOn(){return localStorage.getItem('owl_speak')!=='off'}
+function showSettings(){
+  state.view='settings';if(state.timer){clearInterval(state.timer);state.timer=null}
+  $('back').classList.remove('hidden');$('new').classList.add('hidden');$('gear').classList.add('hidden');$('model').classList.add('hidden');$('composer').classList.add('hidden');
+  $('title').textContent='This phone';
+  var ios=/iPhone|iPad/.test(navigator.userAgent),standalone=window.navigator.standalone||matchMedia('(display-mode: standalone)').matches;
+  var n='<section><h3>Notifications</h3><p>Get a notification when Pilot needs your answer or finishes a task you gave it from this phone or a schedule. It only says that Pilot needs you, never what is on your screen.</p>';
+  if(!window.isSecureContext)n+='<p>Turn on HTTPS in Owlbright on your Mac (Settings → Phone), then open the new address on this phone.</p>';
+  else if(ios&&!standalone)n+='<p>First add this page to your Home Screen (Share → Add to Home Screen), then open Owlbright from there.</p>';
+  else if(!('PushManager' in window)||!('serviceWorker' in navigator))n+='<p>This browser can\'t show notifications from web pages.</p>';
+  else n+='<p id="nstate"></p><div class="btns"><button class="btn" style="width:auto" id="non">Turn on</button><button class="btn2 hidden" id="ntest">Send a test</button><button class="btn2 hidden" id="noff">Turn off</button></div>';
+  n+='<p class="err" id="nerr"></p></section>';
+  n+='<section><h3>Voice</h3>'+(canMic?'<p>Tap 🎙 to talk, tap again to send. The recording is turned into text by whisper on your Mac.</p>':'<p>The microphone needs HTTPS. Turn it on in Owlbright on your Mac (Settings → Phone).</p>')+
+    '<label><input type="checkbox" id="speak"'+(speakOn()?' checked':'')+'> Read answers aloud when I speak</label></section>';
+  n+='<section><h3>This phone</h3><p>Signing out removes this phone from your Mac. You can pair it again any time.</p><div class="btns"><button class="btn2" id="signout">Sign out</button></div></section>';
+  $('main').innerHTML='<div class="set">'+n+'</div>';
+  $('speak').onchange=function(){localStorage.setItem('owl_speak',this.checked?'on':'off')};
+  $('signout').onclick=function(){api('/api/signout',{method:'POST',body:'{}'}).then(function(){showPair()})};
+  if(!$('non'))return;
+  function err(e){$('nerr').textContent=e&&e.message?e.message:String(e||'')}
+  function refresh(){navigator.serviceWorker.ready.then(function(reg){return reg.pushManager.getSubscription()}).then(function(sub){
+    $('nstate').textContent=sub?'On for this phone.':(window.Notification&&Notification.permission==='denied'?'Blocked. Allow notifications for Owlbright in the phone\'s settings.':'Off.');
+    $('non').classList.toggle('hidden',!!sub);$('ntest').classList.toggle('hidden',!sub);$('noff').classList.toggle('hidden',!sub)})}
+  refresh();
+  $('non').onclick=function(){err('');Notification.requestPermission().then(function(p){
+    if(p!=='granted')throw new Error('Notifications weren\'t allowed.');
+    return Promise.all([navigator.serviceWorker.ready,api('/api/push/key').then(function(r){return r.json()})]);
+  }).then(function(x){return x[0].pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64ToBytes(x[1].key)})
+  }).then(function(sub){var j=sub.toJSON();j.action='subscribe';return api('/api/push',{method:'POST',body:JSON.stringify(j)}).then(function(r){if(!r.ok)return r.json().then(function(e){throw new Error(e.error)})})
+  }).then(refresh).catch(err)};
+  $('ntest').onclick=function(){err('');api('/api/push',{method:'POST',body:JSON.stringify({action:'test'})}).then(function(r){if(!r.ok)return r.json().then(function(e){throw new Error(e.error)})}).catch(err)};
+  $('noff').onclick=function(){err('');navigator.serviceWorker.ready.then(function(reg){return reg.pushManager.getSubscription()}).then(function(sub){return sub&&sub.unsubscribe()}).then(function(){return api('/api/push',{method:'POST',body:JSON.stringify({action:'unsubscribe'})})}).then(refresh).catch(err)};
+}
+// ---- Voice: record 16 kHz mono WAV, transcribe on the Mac, read replies aloud ----
+var rec=null;
+function mic(btn,done){
+  if(rec){rec.stop();return}
+  if(window.speechSynthesis)speechSynthesis.cancel();
+  navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}}).then(function(stream){
+    var Ctx=window.AudioContext||window.webkitAudioContext,ctx=new Ctx(),src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(4096,1,1),chunks=[],len=0;
+    proc.onaudioprocess=function(e){var d=e.inputBuffer.getChannelData(0);chunks.push(new Float32Array(d));len+=d.length;if(len>ctx.sampleRate*300)rec.stop()};
+    src.connect(proc);proc.connect(ctx.destination);btn.classList.add('rec');btn.textContent='■';
+    rec={stop:function(){
+      rec=null;proc.disconnect();src.disconnect();stream.getTracks().forEach(function(t){t.stop()});
+      var rate=ctx.sampleRate;ctx.close();btn.classList.remove('rec');btn.textContent='🎙';
+      if(len<rate*0.3)return;
+      btn.classList.add('busy');btn.disabled=true;
+      fetch('/api/transcribe',{method:'POST',credentials:'same-origin',headers:{'X-Owlbright':'1','Content-Type':'audio/wav'},body:wav(chunks,len,rate)}).then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j}})}).then(function(x){
+        if(!x.ok)throw new Error(x.j.error||'Couldn\'t understand that');
+        if(x.j.text)done(x.j.text);
+      }).catch(function(e){alertLine(e.message)}).then(function(){btn.classList.remove('busy');btn.disabled=false});
+    }};
+  }).catch(function(){alertLine('Allow the microphone for this page to talk to Owlbright.')});
+}
+function wav(chunks,len,rate){
+  var out=Math.floor(len*16000/rate),pcm=new Int16Array(out),flat=new Float32Array(len),o=0;
+  chunks.forEach(function(c){flat.set(c,o);o+=c.length});
+  var step=rate/16000;
+  for(var i=0;i<out;i++){var a=Math.floor(i*step),b=Math.min(len,Math.floor((i+1)*step)),sum=0;for(var j=a;j<b;j++)sum+=flat[j];var v=b>a?sum/(b-a):0;pcm[i]=Math.max(-1,Math.min(1,v))*32767}
+  var buf=new ArrayBuffer(44+out*2),dv=new DataView(buf);
+  function str(p,s){for(var k=0;k<s.length;k++)dv.setUint8(p+k,s.charCodeAt(k))}
+  str(0,'RIFF');dv.setUint32(4,36+out*2,true);str(8,'WAVEfmt ');dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);
+  dv.setUint32(24,16000,true);dv.setUint32(28,32000,true);dv.setUint16(32,2,true);dv.setUint16(34,16,true);str(36,'data');dv.setUint32(40,out*2,true);
+  new Int16Array(buf,44).set(pcm);return new Blob([buf],{type:'audio/wav'});
+}
+function say(text){
+  if(!speakOn()||!window.speechSynthesis)return;
+  var t=String(text).split(/` + "```" + `/).filter(function(_,i){return i%2===0}).join(' ').replace(/[*_#>` + "`" + `]/g,'').slice(0,1500);
+  var u=new SpeechSynthesisUtterance(t);u.lang=document.documentElement.lang==='en'?navigator.language:document.documentElement.lang;speechSynthesis.speak(u);
+}
+function alertLine(msg){var p=document.createElement('p');p.className='err';p.textContent=msg;$('main').appendChild(p);$('main').scrollTop=$('main').scrollHeight;setTimeout(function(){p.remove()},6000)}
 function grow(){var t=$('input');t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px'}
 $('input').addEventListener('input',grow);
 $('sendBtn').onclick=function(){if(state.busy&&state.ctrl){state.ctrl.abort();return}send()};
-$('back').onclick=showList;$('new').onclick=function(){openChat(null)};
+$('back').onclick=showList;$('new').onclick=function(){openChat(null)};$('gear').onclick=showSettings;
+if(canMic){$('micBtn').classList.remove('hidden');$('micBtn').onclick=function(){mic($('micBtn'),function(t){$('input').value=t;grow();state.voice=true;send()})}}
 boot();
 })();
 </script>
