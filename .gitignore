@@ -11,3 +11,4 @@ CLAUDE.local.md
 .DS_Store
 frontend/package.json.md5
 dist/
+build/release/
