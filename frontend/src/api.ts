@@ -93,6 +93,7 @@ export const api = {
   edition: () => call<{ video: boolean; duckDuckGo: boolean }>("Edition"),
   appVersion: () => call<string>("AppVersion"),
   checkForUpdate: () => call<UpdateInfo>("CheckForUpdate"),
+  openUpdatePage: (url: string) => call<void>("OpenUpdatePage", url),
   mediaLog: () => call<string>("MediaLog"),
   revealMedia: (name: string) => call<void>("RevealMedia", name),
   pilotStatus: () => call<PilotState>("PilotStatus"),

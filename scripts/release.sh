@@ -20,7 +20,8 @@
 #   TAGS           Go build tags; default "release" (see docs/LICENSES.md).
 #
 # The result is dist/Owlbright-<version>-arm64.zip and its SHA-256, which
-# scripts/update-tap.sh puts into the cask.
+# scripts/update-tap.sh puts into the cask, and (notarized builds only)
+# dist/Owlbright.dmg for direct downloads. Upload both to the release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -76,7 +77,10 @@ if [ "$NOTARIZE" = yes ]; then
   mkdir -p dist
   OUT="dist/Owlbright-$VERSION-arm64.zip"
   cp "build/release/Owlbright-$VERSION.zip" "$OUT"
-  echo "Built: $OUT"
+  # The DMG keeps the same name in every release, so the website's link
+  # (releases/latest/download/Owlbright.dmg) always gets the newest one.
+  cp "build/release/Owlbright-$VERSION.dmg" dist/Owlbright.dmg
+  echo "Built: $OUT and dist/Owlbright.dmg"
   echo "SHA-256: $(shasum -a 256 "$OUT" | cut -d' ' -f1)"
   exit 0
 fi

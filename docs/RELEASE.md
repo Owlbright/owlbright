@@ -18,9 +18,9 @@ Owlbright is installed with a Homebrew cask from the public tap `Owlbright/homeb
    ```
 4. Publish the zip:
    ```
-   gh release create v0.2.0 dist/Owlbright-0.2.0-arm64.zip --title "Owlbright 0.2.0" --notes "..."
+   gh release create v0.2.0 dist/Owlbright-0.2.0-arm64.zip dist/Owlbright.dmg --title "Owlbright 0.2.0" --notes "..."
    ```
-   The asset name must stay `Owlbright-<version>-arm64.zip`: the cask's URL is built from it.
+   The asset names must stay `Owlbright-<version>-arm64.zip` (the cask's URL is built from it) and `Owlbright.dmg` (the website's download button and the app's update notice link to `releases/latest/download/Owlbright.dmg`).
 5. Update the cask in a checkout of the tap (the template lives in `packaging/homebrew/`):
    ```
    scripts/update-tap.sh 0.2.0 ../homebrew-tap

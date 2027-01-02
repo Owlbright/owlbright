@@ -718,7 +718,8 @@ export interface UpdateInfo {
   latest: string;
   available: boolean;
   url: string;
-  command: string;
+  command: string; // empty when not installed with Homebrew
+  download?: string;
   error?: string;
 }
 

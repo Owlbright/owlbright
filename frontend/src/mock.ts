@@ -230,8 +230,10 @@ export async function mockBackend(method: string, args: unknown[]): Promise<unkn
       return "The key works.";
     case "AppVersion":
       return "0.1.0";
+    case "OpenUpdatePage":
+      return null;
     case "CheckForUpdate":
-      return { current: "0.1.0", latest: "0.2.0", available: true, url: "https://github.com/Owlbright/owlbright/releases/tag/v0.2.0", command: "brew upgrade --cask owlbright" };
+      return { current: "0.1.0", latest: "0.2.0", available: true, url: "https://github.com/Owlbright/owlbright/releases/tag/v0.2.0", command: "", download: "https://github.com/Owlbright/owlbright/releases/latest/download/Owlbright.dmg" };
     case "CLIModelStatus":
       return args[0] === "codex"
         ? { kind: "codex", installed: false, path: "", signedIn: false, checked: false, detail: "Not installed.", install: "npm install -g @openai/codex", signIn: "codex login" }

@@ -41,9 +41,19 @@ func TestCheckUpdate(t *testing.T) {
 		_, _ = w.Write([]byte(`{"tag_name":"v0.3.0","html_url":"https://example.test/r"}`))
 	}))
 	defer srv.Close()
+	// Installed from the DMG: a download link, no brew command.
+	dir := t.TempDir()
+	old := brewCaskrooms
+	defer func() { brewCaskrooms = old }()
+	brewCaskrooms = []string{dir + "/none"}
 	info := checkUpdate(context.Background(), srv.URL)
-	if !info.Available || info.Latest != "0.3.0" || info.Error != "" || info.Command != updateCommand {
+	if !info.Available || info.Latest != "0.3.0" || info.Error != "" || info.Command != "" || info.Download != downloadURL {
 		t.Fatalf("unexpected %+v", info)
+	}
+	// Installed with Homebrew: the brew command.
+	brewCaskrooms = []string{dir}
+	if info = checkUpdate(context.Background(), srv.URL); info.Command != updateCommand || info.Download != "" {
+		t.Fatalf("brew install: %+v", info)
 	}
 	if ua != "Owlbright/0.1.0" {
 		t.Fatalf("User-Agent %q", ua)
@@ -68,5 +78,14 @@ func TestUpdateDue(t *testing.T) {
 	}
 	if !a.updateDue(time.Now().Add(25 * time.Hour)) {
 		t.Fatal("due after a day")
+	}
+}
+
+func TestOpenUpdatePageOnlyOwlbright(t *testing.T) {
+	a := &App{}
+	for _, u := range []string{"https://evil.example/x", "file:///etc/passwd", "https://github.com/other/repo", "https://owlbright.io.evil.example/"} {
+		if err := a.OpenUpdatePage(u); err == nil {
+			t.Fatalf("opened %q", u)
+		}
 	}
 }

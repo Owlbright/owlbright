@@ -53,4 +53,18 @@ xcrun notarytool submit "$OUT" --keychain-profile "$NOTARY_PROFILE" --wait
 xcrun stapler staple "$APP"
 rm "$OUT" && ditto -c -k --keepParent "$APP" "$OUT"   # zip again with the ticket
 spctl --assess --type execute --verbose "$APP"
-echo "Ready to ship: $OUT"
+
+# The DMG for direct downloads: the stapled app next to an Applications
+# shortcut, signed and notarized on its own so it opens without a prompt too.
+DMG="build/release/Owlbright-$VERSION.dmg"
+STAGE=$(mktemp -d)
+ditto "$APP" "$STAGE/Owlbright.app"
+ln -s /Applications "$STAGE/Applications"
+rm -f "$DMG"
+hdiutil create -quiet -volname Owlbright -srcfolder "$STAGE" -fs APFS -format ULFO "$DMG"
+rm -rf "$STAGE"
+codesign --force --timestamp --sign "$DEVELOPER_ID" "$DMG"
+xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+xcrun stapler staple "$DMG"
+spctl --assess --type open --context context:primary-signature --verbose "$DMG"
+echo "Ready to ship: $OUT and $DMG"

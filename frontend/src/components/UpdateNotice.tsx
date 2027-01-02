@@ -20,12 +20,21 @@ export function UpdateNotice() {
   const copy = () => {
     void navigator.clipboard.writeText(info.command).then(() => setCopied(true)).catch(() => {});
   };
+  const download = info.download;
   return (
     <div className="banner info update-notice" role="status">
-      <span>{tx("Owlbright {latest} is available. Update with:", { latest: info.latest })}{" "}<code>{info.command}</code>
-      </span>
+      {info.command ? (
+        <span>{tx("Owlbright {latest} is available. Update with:", { latest: info.latest })}{" "}<code>{info.command}</code>
+        </span>
+      ) : (
+        <span>{tx("Owlbright {latest} is available.", { latest: info.latest })}</span>
+      )}
       <span className="row gap0">
-        <button className="ghost small" onClick={copy}>{copied ? tx("Copied") : tx("Copy")}</button>
+        {info.command ? (
+          <button className="ghost small" onClick={copy}>{copied ? tx("Copied") : tx("Copy")}</button>
+        ) : download ? (
+          <button className="ghost small" onClick={() => void api.openUpdatePage(download).catch(() => {})}>{tx("Download")}</button>
+        ) : null}
         <button
           className="ghost small"
           onClick={() => {
@@ -52,7 +61,11 @@ export function UpdateSettings({ off, onChange }: { off: boolean; onChange: (off
     try {
       const u = await api.checkForUpdate();
       if (u.error) setMsg(tx("Couldn't check: {error}", { error: u.error }));
-      else if (u.available) setMsg(tx("Owlbright {latest} is available. Update with: {command}", { latest: u.latest, command: u.command }));
+      else if (u.available && u.command) setMsg(tx("Owlbright {latest} is available. Update with: {command}", { latest: u.latest, command: u.command }));
+      else if (u.available) {
+        setMsg(tx("Owlbright {latest} is available. Opening the download…", { latest: u.latest }));
+        if (u.download) void api.openUpdatePage(u.download).catch(() => {});
+      }
       else setMsg(tx("You have the latest version{v0}.", { v0: u.latest ? ` (${u.latest})` : "" }));
     } catch (e) {
       setMsg(tx("Couldn't check: {e}", { e: errText(e) }));

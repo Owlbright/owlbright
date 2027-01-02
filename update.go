@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -21,8 +22,11 @@ import (
 var appVersion = ""
 
 const (
-	releasesURL    = "https://api.github.com/repos/Owlbright/owlbright/releases/latest"
-	updateCommand  = "brew upgrade --cask owlbright"
+	releasesURL   = "https://api.github.com/repos/Owlbright/owlbright/releases/latest"
+	updateCommand = "brew upgrade --cask owlbright"
+	// downloadURL always serves the newest DMG: every release names its DMG
+	// the same, and GitHub redirects "latest/download" to it.
+	downloadURL    = "https://github.com/Owlbright/owlbright/releases/latest/download/Owlbright.dmg"
 	updateInterval = 24 * time.Hour
 )
 
@@ -32,7 +36,8 @@ type UpdateInfo struct {
 	Latest    string `json:"latest"`
 	Available bool   `json:"available"`
 	URL       string `json:"url"`
-	Command   string `json:"command"`
+	Command   string `json:"command"` // empty when the app wasn't installed with Homebrew
+	Download  string `json:"download,omitempty"`
 	Error     string `json:"error,omitempty"`
 }
 
@@ -146,7 +151,12 @@ func fetchLatestRelease(ctx context.Context, url, current string) (tag, page str
 
 func checkUpdate(ctx context.Context, url string) UpdateInfo {
 	cur := currentVersion()
-	info := UpdateInfo{Current: cur, Command: updateCommand}
+	info := UpdateInfo{Current: cur}
+	if installedWithBrew() {
+		info.Command = updateCommand
+	} else {
+		info.Download = downloadURL
+	}
 	tag, page, err := fetchLatestRelease(ctx, url, cur)
 	if err != nil {
 		info.Error = err.Error()
@@ -218,4 +228,27 @@ func (a *App) autoUpdateCheck(ctx context.Context) {
 	if info.Available {
 		a.emit("update:available", info)
 	}
+}
+
+// brewCaskrooms are where Homebrew keeps installed casks (Apple silicon, Intel).
+var brewCaskrooms = []string{"/opt/homebrew/Caskroom/owlbright", "/usr/local/Caskroom/owlbright"}
+
+// installedWithBrew tells whether Homebrew manages this copy, so the update
+// notice can say "brew upgrade" instead of pointing at the DMG.
+func installedWithBrew() bool {
+	for _, d := range brewCaskrooms {
+		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// OpenUpdatePage opens a release or download link in the browser. Only
+// Owlbright's own pages are accepted.
+func (a *App) OpenUpdatePage(u string) error {
+	if !strings.HasPrefix(u, "https://github.com/Owlbright/owlbright/") && !strings.HasPrefix(u, "https://owlbright.io/") {
+		return fmt.Errorf("not an Owlbright page")
+	}
+	return exec.Command("open", u).Run()
 }

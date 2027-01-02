@@ -451,6 +451,8 @@
  "Owlbright can run Claude Code or Codex in a project folder for you, with your own sign-in and settings. You see what it does and answer its questions in the Coding panel or on your phone, with a notification when you're away from the Mac.": "O Owlbright pode executar o Claude Code ou o Codex em uma pasta de projeto para você, com o seu próprio login e ajustes. Você vê o que ele faz e responde às perguntas dele no painel Código ou no celular, com uma notificação quando não estiver no Mac.",
  "Owlbright runs Claude Code or Codex for you, with your own sign-in, and asks you before commands and edits, here or on your phone.": "O Owlbright executa o Claude Code ou o Codex para você, com o seu próprio login, e pergunta antes de comandos e alterações, aqui ou no celular.",
  "Owlbright runs your own {tool} as a model only, with its tools, plugins and project files turned off. Requests count toward your {plan}. What you send, including Pilot's screenshots when Pilot uses it, goes to": "O Owlbright roda seu próprio {tool} só como modelo, com as ferramentas, plugins e arquivos de projeto dele desativados. As solicitações contam para o seu {plan}. O que você envia, incluindo as capturas de tela do Pilot quando ele o usa, vai para a",
+ "Owlbright {latest} is available.": "O Owlbright {latest} está disponível.",
+ "Owlbright {latest} is available. Opening the download…": "O Owlbright {latest} está disponível. Abrindo o download…",
  "Owlbright {latest} is available. Update with:": "O Owlbright {latest} está disponível. Atualize com:",
  "Owlbright {latest} is available. Update with: {command}": "O Owlbright {latest} está disponível. Atualize com: {command}",
  "Pair a phone": "Parear um celular",
